@@ -14,7 +14,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
 Copie o valor gerado para `SESSION_SECRET` no `.env`. ou seja, pegue o valor gerado e substitua no env, tem um env de exemplo como deve ser
-com a senha do adm tambem lá, ou se quiser use a seed que ja esta no env que eu testei
+com a senha do adm tambem lá, entao clone o env e retire o .example e deve funcionar
 `ADMIN_USERNAME` e `ADMIN_PASSWORD` 
 
 ```powershell
