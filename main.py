@@ -1,0 +1,1140 @@
+import os
+import re
+import secrets
+from collections.abc import Generator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pwdlib import PasswordHash
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    func,
+    inspect,
+    select,
+    text,
+)
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+from starlette.middleware.sessions import SessionMiddleware
+
+load_dotenv()
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+psycopg://postgres:postgres@localhost:5432/pizzarias",
+)
+SESSION_SECRET = os.getenv("SESSION_SECRET") or secrets.token_urlsafe(48)
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "adm")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "adm123")
+engine = create_engine(DATABASE_URL)
+SessionLocal = sessionmaker(bind=engine, autoflush=False)
+password_hash = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH = password_hash.hash("invalid-login-timing-check")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Pizzaria(Base):
+    __tablename__ = "pizzarias"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    bairro: Mapped[str] = mapped_column(String(120), nullable=False)
+    rua: Mapped[str] = mapped_column(String(200), nullable=False)
+    nome: Mapped[str] = mapped_column(String(150), nullable=False)
+    telefone: Mapped[str] = mapped_column(String(30), nullable=False)
+    horario_funcionamento: Mapped[str] = mapped_column(String(200), nullable=False)
+    latitude: Mapped[float | None]
+    longitude: Mapped[float | None]
+    horarios_json: Mapped[list[dict[str, str]] | None] = mapped_column(
+        "horarios", JSON, nullable=True
+    )
+    preco_medio: Mapped[Decimal | None] = mapped_column(
+        Numeric(10, 2), nullable=True
+    )
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    arquivos_imagem: Mapped[list["ImagemPizzaria"]] = relationship(
+        back_populates="pizzaria", cascade="all, delete-orphan"
+    )
+    comentarios: Mapped[list["ComentarioPizzaria"]] = relationship(
+        back_populates="pizzaria", cascade="all, delete-orphan"
+    )
+
+    @property
+    def coordenada(self) -> dict[str, float] | None:
+        if self.latitude is None or self.longitude is None:
+            return None
+        return {"latitude": self.latitude, "longitude": self.longitude}
+
+    @property
+    def horarios(self) -> list[dict[str, str]]:
+        return self.horarios_json or []
+
+    @property
+    def imagens(self) -> list[dict[str, str | int]]:
+        return [
+            {"id": imagem.id, "url": f"/pizzarias/{self.id}/imagens/{imagem.id}"}
+            for imagem in self.arquivos_imagem
+            if not imagem.foto_perfil
+        ]
+
+    @property
+    def foto_perfil(self) -> dict[str, str | int] | None:
+        imagem = next(
+            (imagem for imagem in self.arquivos_imagem if imagem.foto_perfil),
+            None,
+        )
+        if imagem is None:
+            return None
+        return {
+            "id": imagem.id,
+            "url": f"/pizzarias/{self.id}/imagens/{imagem.id}",
+        }
+
+
+class Conta(Base):
+    __tablename__ = "contas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    nome: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    papel: Mapped[str] = mapped_column(String(20), nullable=False, default="usuario")
+
+
+class ListaUsuario(Base):
+    __tablename__ = "listas_usuario"
+    __table_args__ = (UniqueConstraint("conta_id", "nome"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conta_id: Mapped[int] = mapped_column(
+        ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    nome: Mapped[str] = mapped_column(String(60), nullable=False)
+    descricao: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    favoritos: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    itens: Mapped[list["ItemLista"]] = relationship(
+        back_populates="lista", cascade="all, delete-orphan"
+    )
+
+
+class ItemLista(Base):
+    __tablename__ = "itens_lista"
+
+    lista_id: Mapped[int] = mapped_column(
+        ForeignKey("listas_usuario.id", ondelete="CASCADE"), primary_key=True
+    )
+    pizzaria_id: Mapped[int] = mapped_column(
+        ForeignKey("pizzarias.id", ondelete="CASCADE"), primary_key=True
+    )
+    lista: Mapped[ListaUsuario] = relationship(back_populates="itens")
+    pizzaria: Mapped[Pizzaria] = relationship()
+
+
+class ImagemPizzaria(Base):
+    __tablename__ = "imagens_pizzaria"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pizzaria_id: Mapped[int] = mapped_column(
+        ForeignKey("pizzarias.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    nome_arquivo: Mapped[str] = mapped_column(String(255), nullable=False)
+    tipo_conteudo: Mapped[str] = mapped_column(String(30), nullable=False)
+    conteudo: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    foto_perfil: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pizzaria: Mapped[Pizzaria] = relationship(back_populates="arquivos_imagem")
+
+
+class ComentarioPizzaria(Base):
+    __tablename__ = "comentarios_pizzaria"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pizzaria_id: Mapped[int] = mapped_column(
+        ForeignKey("pizzarias.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conta_id: Mapped[int] = mapped_column(
+        ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conteudo: Mapped[str] = mapped_column(Text, nullable=False)
+    publico: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    removido_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    motivo_remocao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    removido_por_admin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("contas.id"), nullable=True
+    )
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    conta: Mapped[Conta] = relationship(foreign_keys=[conta_id])
+    pizzaria: Mapped[Pizzaria] = relationship(back_populates="comentarios")
+
+
+class Credenciais(BaseModel):
+    nome: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+    senha: str = Field(min_length=6, max_length=128)
+
+
+class ContaResposta(BaseModel):
+    nome: str
+    papel: str
+
+
+class Coordenada(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+DIAS_SEMANA = {"Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"}
+
+
+class HorarioDia(BaseModel):
+    dia: str
+    abre: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    fecha: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="after")
+    def validar_dia_e_horario(self):
+        if self.dia not in DIAS_SEMANA:
+            raise ValueError("Dia da semana inválido")
+        if self.abre == self.fecha:
+            raise ValueError("A abertura e o fechamento não podem ser iguais")
+        return self
+
+
+class ImagemResposta(BaseModel):
+    id: int
+    url: str
+
+
+class ModeracaoComentario(BaseModel):
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+class PizzariaCampos(BaseModel):
+    bairro: str = Field(min_length=1, max_length=120)
+    rua: str = Field(min_length=1, max_length=200)
+    nome: str = Field(min_length=1, max_length=150)
+    telefone: str = Field(min_length=1, max_length=30)
+    horarios: list[HorarioDia] = Field(min_length=1, max_length=7)
+    descricao: str | None = Field(default=None, max_length=2000)
+    preco_medio: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        le=Decimal("100000"),
+        max_digits=10,
+        decimal_places=2,
+    )
+    coordenada: Coordenada | None = None
+
+    @model_validator(mode="after")
+    def validar_dias_sem_repetir(self):
+        dias = [horario.dia for horario in self.horarios]
+        if len(set(dias)) != len(dias):
+            raise ValueError("Cada dia da semana pode aparecer apenas uma vez")
+        return self
+
+
+class PizzariaCriacao(PizzariaCampos):
+    pass
+
+
+class PizzariaAtualizacao(BaseModel):
+    bairro: str = Field(default=None, min_length=1, max_length=120)
+    rua: str = Field(default=None, min_length=1, max_length=200)
+    nome: str = Field(default=None, min_length=1, max_length=150)
+    telefone: str = Field(default=None, min_length=1, max_length=30)
+    horarios: list[HorarioDia] = Field(default=None, min_length=1, max_length=7)
+    descricao: str | None = Field(default=None, max_length=2000)
+    preco_medio: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        le=Decimal("100000"),
+        max_digits=10,
+        decimal_places=2,
+    )
+    coordenada: Coordenada | None = None
+
+    @model_validator(mode="after")
+    def validar_dias_sem_repetir(self):
+        if self.horarios is not None:
+            dias = [horario.dia for horario in self.horarios]
+            if len(set(dias)) != len(dias):
+                raise ValueError("Cada dia da semana pode aparecer apenas uma vez")
+        return self
+
+
+class PizzariaResposta(PizzariaCampos):
+    model_config = ConfigDict(from_attributes=True)
+
+    horarios: list[HorarioDia] = Field(default_factory=list)
+    id: int
+    horario_funcionamento: str
+    imagens: list[ImagemResposta]
+    foto_perfil: ImagemResposta | None
+
+
+class ComentarioCriacao(BaseModel):
+    conteudo: str = Field(min_length=1, max_length=2000)
+    publico: bool = True
+
+
+class ComentarioAtualizacao(BaseModel):
+    conteudo: str = Field(min_length=1, max_length=2000)
+    publico: bool
+
+
+class ComentarioResposta(BaseModel):
+    id: int
+    autor: str
+    conteudo: str
+    publico: bool
+    meu: bool
+    criado_em: datetime
+    removido: bool
+    motivo_remocao: str | None = None
+
+
+class ListaCriacao(BaseModel):
+    nome: str = Field(min_length=1, max_length=60)
+    descricao: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validar_nome(self):
+        self.nome = self.nome.strip()
+        if not self.nome:
+            raise ValueError("O nome da lista não pode ficar vazio")
+        if self.nome.casefold() == "favoritos":
+            raise ValueError("O nome Favoritos é reservado")
+        if self.descricao is not None:
+            self.descricao = self.descricao.strip() or None
+        return self
+
+
+class ListaAtualizacao(BaseModel):
+    nome: str | None = Field(default=None, min_length=1, max_length=60)
+    descricao: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validar_campos(self):
+        if self.nome is not None:
+            self.nome = self.nome.strip()
+            if not self.nome:
+                raise ValueError("O nome da lista não pode ficar vazio")
+            if self.nome.casefold() == "favoritos":
+                raise ValueError("O nome Favoritos é reservado")
+        if self.descricao is not None:
+            self.descricao = self.descricao.strip() or None
+        if not self.model_fields_set:
+            raise ValueError("Informe ao menos um campo para atualizar")
+        return self
+
+
+class ListaResposta(BaseModel):
+    id: int
+    nome: str
+    descricao: str | None
+    favoritos: bool
+    pizzarias: list[PizzariaResposta]
+
+
+def obter_sessao() -> Generator[Session, None, None]:
+    with SessionLocal() as session:
+        yield session
+
+
+SessaoBanco = Annotated[Session, Depends(obter_sessao)]
+
+
+def obter_conta_atual(request: Request, session: SessaoBanco) -> Conta:
+    conta_id = request.session.get("conta_id")
+    if not isinstance(conta_id, int):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Faça login para continuar",
+        )
+    conta = session.get(Conta, conta_id)
+    if conta is None:
+        request.session.clear()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Faça login para continuar",
+        )
+    return conta
+
+
+ContaAtual = Annotated[Conta, Depends(obter_conta_atual)]
+
+
+def obter_conta_opcional(
+    request: Request, session: SessaoBanco
+) -> Conta | None:
+    conta_id = request.session.get("conta_id")
+    if not isinstance(conta_id, int):
+        return None
+    conta = session.get(Conta, conta_id)
+    if conta is None:
+        request.session.clear()
+    return conta
+
+
+ContaOpcional = Annotated[Conta | None, Depends(obter_conta_opcional)]
+
+
+def exigir_administrador(conta: ContaAtual) -> Conta:
+    if conta.papel != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Somente administradores podem alterar pizzarias",
+        )
+    return conta
+
+
+Administrador = Annotated[Conta, Depends(exigir_administrador)]
+
+
+def garantir_lista_favoritos(session: Session, conta_id: int) -> ListaUsuario:
+    lista = session.scalar(
+        select(ListaUsuario).where(
+            ListaUsuario.conta_id == conta_id,
+            ListaUsuario.favoritos.is_(True),
+        )
+    )
+    if lista is None:
+        lista = ListaUsuario(
+            conta_id=conta_id,
+            nome="Favoritos",
+            descricao="Pizzarias que você quer guardar.",
+            favoritos=True,
+        )
+        session.add(lista)
+        session.flush()
+    return lista
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    colunas = {coluna["name"] for coluna in inspect(engine).get_columns("pizzarias")}
+    with engine.begin() as connection:
+        if "horarios" not in colunas:
+            connection.execute(text("ALTER TABLE pizzarias ADD COLUMN horarios JSON"))
+        if "descricao" not in colunas:
+            connection.execute(text("ALTER TABLE pizzarias ADD COLUMN descricao TEXT"))
+        if "preco_medio" not in colunas:
+            connection.execute(
+                text("ALTER TABLE pizzarias ADD COLUMN preco_medio NUMERIC(10, 2)")
+            )
+        if inspect(engine).has_table("imagens_pizzaria"):
+            colunas_imagens = {
+                coluna["name"]
+                for coluna in inspect(engine).get_columns("imagens_pizzaria")
+            }
+            if "foto_perfil" not in colunas_imagens:
+                connection.execute(
+                    text(
+                        "ALTER TABLE imagens_pizzaria "
+                        "ADD COLUMN foto_perfil BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
+        if inspect(engine).has_table("comentarios_pizzaria"):
+            colunas_comentarios = {
+                coluna["name"]
+                for coluna in inspect(engine).get_columns("comentarios_pizzaria")
+            }
+            if "removido_em" not in colunas_comentarios:
+                connection.execute(
+                    text("ALTER TABLE comentarios_pizzaria ADD COLUMN removido_em TIMESTAMP")
+                )
+            if "motivo_remocao" not in colunas_comentarios:
+                connection.execute(
+                    text("ALTER TABLE comentarios_pizzaria ADD COLUMN motivo_remocao TEXT")
+                )
+            if "removido_por_admin_id" not in colunas_comentarios:
+                connection.execute(
+                    text(
+                        "ALTER TABLE comentarios_pizzaria "
+                        "ADD COLUMN removido_por_admin_id INTEGER"
+                    )
+                )
+    if re.fullmatch(r"[A-Za-z0-9]{3,32}", ADMIN_USERNAME) is None:
+        raise RuntimeError("ADMIN_USERNAME deve conter somente letras e números")
+    if len(ADMIN_PASSWORD) < 6 or len(ADMIN_PASSWORD) > 128:
+        raise RuntimeError("ADMIN_PASSWORD deve ter entre 6 e 128 caracteres")
+    with SessionLocal() as session:
+        conta_admin = session.scalar(
+            select(Conta).where(Conta.nome == ADMIN_USERNAME)
+        )
+        if conta_admin is None:
+            session.add(
+                Conta(
+                    nome=ADMIN_USERNAME,
+                    senha_hash=password_hash.hash(ADMIN_PASSWORD),
+                    papel="admin",
+                )
+            )
+            session.commit()
+        elif conta_admin.papel != "admin":
+            raise RuntimeError(
+                "ADMIN_USERNAME já pertence a uma conta sem privilégios de administrador"
+            )
+        for conta_id in session.scalars(select(Conta.id)):
+            garantir_lista_favoritos(session, conta_id)
+        session.commit()
+    yield
+
+
+app = FastAPI(title="API de Pizzarias", lifespan=lifespan)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie="pizzarias_session",
+    max_age=60 * 60 * 12,
+    same_site="lax",
+    https_only=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+)
+
+
+@app.post(
+    "/auth/register",
+    response_model=ContaResposta,
+    status_code=status.HTTP_201_CREATED,
+)
+def registrar_conta(dados: Credenciais, session: SessaoBanco):
+    if session.scalar(select(Conta).where(Conta.nome == dados.nome)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esse nome de usuário já está em uso",
+        )
+    conta = Conta(
+        nome=dados.nome,
+        senha_hash=password_hash.hash(dados.senha),
+        papel="usuario",
+    )
+    session.add(conta)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esse nome de usuário já está em uso",
+        ) from None
+    garantir_lista_favoritos(session, conta.id)
+    session.commit()
+    return ContaResposta(nome=conta.nome, papel=conta.papel)
+
+
+@app.post("/auth/login", response_model=ContaResposta)
+def entrar(dados: Credenciais, request: Request, session: SessaoBanco):
+    conta = session.scalar(select(Conta).where(Conta.nome == dados.nome))
+    hash_para_verificar = conta.senha_hash if conta else DUMMY_PASSWORD_HASH
+    senha_valida = password_hash.verify(dados.senha, hash_para_verificar)
+    if conta is None or not senha_valida:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Nome de usuário ou senha incorretos",
+        )
+    request.session.clear()
+    request.session["conta_id"] = conta.id
+    return ContaResposta(nome=conta.nome, papel=conta.papel)
+
+
+@app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def sair(request: Request):
+    request.session.clear()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/auth/me", response_model=ContaResposta)
+def conta_atual(conta: ContaAtual):
+    return ContaResposta(nome=conta.nome, papel=conta.papel)
+
+
+def buscar_lista_propria(lista_id: int, conta: Conta, session: Session) -> ListaUsuario:
+    lista = session.get(ListaUsuario, lista_id)
+    if lista is None or lista.conta_id != conta.id:
+        raise HTTPException(status_code=404, detail="Lista não encontrada")
+    return lista
+
+
+def resposta_lista(lista: ListaUsuario) -> ListaResposta:
+    pizzarias = sorted(
+        (item.pizzaria for item in lista.itens),
+        key=lambda pizzaria: pizzaria.nome.casefold(),
+    )
+    return ListaResposta(
+        id=lista.id,
+        nome=lista.nome,
+        descricao=lista.descricao,
+        favoritos=lista.favoritos,
+        pizzarias=[PizzariaResposta.model_validate(pizzaria) for pizzaria in pizzarias],
+    )
+
+
+@app.get("/listas", response_model=list[ListaResposta])
+def listar_listas(session: SessaoBanco, conta: ContaAtual):
+    garantir_lista_favoritos(session, conta.id)
+    session.commit()
+    listas = session.scalars(
+        select(ListaUsuario)
+        .where(ListaUsuario.conta_id == conta.id)
+        .order_by(ListaUsuario.favoritos.desc(), ListaUsuario.nome)
+    ).all()
+    return [resposta_lista(lista) for lista in listas]
+
+
+@app.post(
+    "/listas",
+    response_model=ListaResposta,
+    status_code=status.HTTP_201_CREATED,
+)
+def criar_lista(dados: ListaCriacao, session: SessaoBanco, conta: ContaAtual):
+    lista = ListaUsuario(
+        conta_id=conta.id,
+        nome=dados.nome,
+        descricao=dados.descricao,
+        favoritos=False,
+    )
+    session.add(lista)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Você já possui uma lista com esse nome",
+        ) from None
+    session.refresh(lista)
+    return resposta_lista(lista)
+
+
+@app.patch("/listas/{lista_id}", response_model=ListaResposta)
+def atualizar_lista(
+    lista_id: int,
+    dados: ListaAtualizacao,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    lista = buscar_lista_propria(lista_id, conta, session)
+    if lista.favoritos:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A lista Favoritos não pode ser editada",
+        )
+    for campo, valor in dados.model_dump(exclude_unset=True).items():
+        setattr(lista, campo, valor)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Você já possui uma lista com esse nome",
+        ) from None
+    session.refresh(lista)
+    return resposta_lista(lista)
+
+
+@app.delete("/listas/{lista_id}", status_code=status.HTTP_204_NO_CONTENT)
+def deletar_lista(lista_id: int, session: SessaoBanco, conta: ContaAtual):
+    lista = buscar_lista_propria(lista_id, conta, session)
+    if lista.favoritos:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A lista Favoritos não pode ser excluída",
+        )
+    session.delete(lista)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.put(
+    "/listas/{lista_id}/pizzarias/{pizzaria_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def adicionar_pizzaria_lista(
+    lista_id: int,
+    pizzaria_id: int,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    lista = buscar_lista_propria(lista_id, conta, session)
+    buscar_pizzaria(pizzaria_id, session)
+    item = session.get(ItemLista, (lista.id, pizzaria_id))
+    if item is None:
+        session.add(ItemLista(lista_id=lista.id, pizzaria_id=pizzaria_id))
+        session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.delete(
+    "/listas/{lista_id}/pizzarias/{pizzaria_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remover_pizzaria_lista(
+    lista_id: int,
+    pizzaria_id: int,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    lista = buscar_lista_propria(lista_id, conta, session)
+    item = session.get(ItemLista, (lista.id, pizzaria_id))
+    if item is not None:
+        session.delete(item)
+        session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/")
+async def root():
+    return {"message": "Hello World"}
+
+
+@app.get("/hello/{name}")
+async def say_hello(name: str):
+    return {"message": f"Hello {name}"}
+
+
+@app.post(
+    "/pizzarias",
+    response_model=PizzariaResposta,
+    status_code=status.HTTP_201_CREATED,
+)
+def criar_pizzaria(
+    dados: PizzariaCriacao, session: SessaoBanco, _: Administrador
+):
+    campos = dados.model_dump(exclude={"coordenada", "horarios"})
+    campos["horarios_json"] = [
+        horario.model_dump() for horario in dados.horarios
+    ]
+    campos["horario_funcionamento"] = resumir_horarios(dados.horarios)
+    if dados.coordenada is not None:
+        campos["latitude"] = dados.coordenada.latitude
+        campos["longitude"] = dados.coordenada.longitude
+    pizzaria = Pizzaria(**campos)
+    session.add(pizzaria)
+    session.commit()
+    session.refresh(pizzaria)
+    return pizzaria
+
+
+def resumir_horarios(horarios: list[HorarioDia]) -> str:
+    ordem = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+    por_dia = {horario.dia: horario for horario in horarios}
+    return "; ".join(
+        f"{dia}: {por_dia[dia].abre}-{por_dia[dia].fecha}"
+        for dia in ordem
+        if dia in por_dia
+    )
+
+
+@app.get("/pizzarias", response_model=list[PizzariaResposta])
+def listar_pizzarias(session: SessaoBanco, _: ContaOpcional):
+    return session.scalars(select(Pizzaria).order_by(Pizzaria.id)).all()
+
+
+def buscar_pizzaria(pizzaria_id: int, session: Session) -> Pizzaria:
+    pizzaria = session.get(Pizzaria, pizzaria_id)
+    if pizzaria is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pizzaria não encontrada",
+        )
+    return pizzaria
+
+
+@app.get("/pizzarias/{pizzaria_id}", response_model=PizzariaResposta)
+def obter_pizzaria(pizzaria_id: int, session: SessaoBanco, _: ContaOpcional):
+    return buscar_pizzaria(pizzaria_id, session)
+
+
+@app.put("/pizzarias/{pizzaria_id}", response_model=PizzariaResposta)
+def substituir_pizzaria(
+    pizzaria_id: int,
+    dados: PizzariaCriacao,
+    session: SessaoBanco,
+    _: Administrador,
+):
+    pizzaria = buscar_pizzaria(pizzaria_id, session)
+    campos = dados.model_dump(exclude={"coordenada", "horarios"})
+    campos["horarios_json"] = [
+        horario.model_dump() for horario in dados.horarios
+    ]
+    campos["horario_funcionamento"] = resumir_horarios(dados.horarios)
+    if dados.coordenada is not None:
+        campos["latitude"] = dados.coordenada.latitude
+        campos["longitude"] = dados.coordenada.longitude
+    else:
+        campos["latitude"] = None
+        campos["longitude"] = None
+    for campo, valor in campos.items():
+        setattr(pizzaria, campo, valor)
+    session.commit()
+    session.refresh(pizzaria)
+    return pizzaria
+
+
+@app.patch("/pizzarias/{pizzaria_id}", response_model=PizzariaResposta)
+def atualizar_pizzaria(
+    pizzaria_id: int,
+    dados: PizzariaAtualizacao,
+    session: SessaoBanco,
+    _: Administrador,
+):
+    pizzaria = buscar_pizzaria(pizzaria_id, session)
+    campos = dados.model_dump(exclude_unset=True)
+    coordenada = campos.pop("coordenada", None)
+    horarios = campos.pop("horarios", None)
+    for campo, valor in campos.items():
+        setattr(pizzaria, campo, valor)
+    if "horarios" in dados.model_fields_set:
+        pizzaria.horarios_json = [horario.model_dump() for horario in horarios]
+        pizzaria.horario_funcionamento = resumir_horarios(horarios)
+    if "coordenada" in dados.model_fields_set:
+        pizzaria.latitude = coordenada.latitude if coordenada is not None else None
+        pizzaria.longitude = coordenada.longitude if coordenada is not None else None
+    session.commit()
+    session.refresh(pizzaria)
+    return pizzaria
+
+
+@app.delete(
+    "/pizzarias/{pizzaria_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def deletar_pizzaria(
+    pizzaria_id: int, session: SessaoBanco, _: Administrador
+):
+    pizzaria = buscar_pizzaria(pizzaria_id, session)
+    session.delete(pizzaria)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/pizzarias/{pizzaria_id}/imagens",
+    response_model=list[ImagemResposta],
+    status_code=status.HTTP_201_CREATED,
+)
+async def adicionar_imagens(
+    pizzaria_id: int,
+    session: SessaoBanco,
+    _: Administrador,
+    foto_perfil: Annotated[UploadFile | None, File()] = None,
+    arquivos: Annotated[list[UploadFile] | None, File()] = None,
+):
+    pizzaria = buscar_pizzaria(pizzaria_id, session)
+    arquivos = arquivos or []
+    if foto_perfil is None and not arquivos:
+        raise HTTPException(status_code=400, detail="Selecione ao menos uma imagem")
+    existentes = sum(not imagem.foto_perfil for imagem in pizzaria.arquivos_imagem)
+    if existentes + len(arquivos) > 8:
+        raise HTTPException(
+            status_code=400, detail="Cada pizzaria pode ter no máximo 8 fotos na galeria"
+        )
+
+    uploads = ([(foto_perfil, True)] if foto_perfil is not None else []) + [
+        (arquivo, False) for arquivo in arquivos
+    ]
+    assinaturas = {
+        "image/jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        "image/png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+    }
+    novos: list[tuple[UploadFile, bool, bytes]] = []
+    try:
+        for arquivo, is_foto_perfil in uploads:
+            tipo = arquivo.content_type or ""
+            if tipo not in assinaturas:
+                raise HTTPException(
+                    status_code=415, detail="Use imagens JPEG, PNG ou WebP"
+                )
+            conteudo = await arquivo.read(5 * 1024 * 1024 + 1)
+            if len(conteudo) > 5 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=413, detail="Cada imagem deve ter no máximo 5 MB"
+                )
+            if not assinaturas[tipo](conteudo):
+                raise HTTPException(
+                    status_code=415,
+                    detail="O conteúdo do arquivo não corresponde ao formato da imagem",
+                )
+            novos.append((arquivo, is_foto_perfil, conteudo))
+    finally:
+        for arquivo, _ in uploads:
+            await arquivo.close()
+
+    registros = []
+    for arquivo, is_foto_perfil, conteudo in novos:
+        imagem = None
+        if is_foto_perfil:
+            imagem = next(
+                (item for item in pizzaria.arquivos_imagem if item.foto_perfil),
+                None,
+            )
+        if imagem is None:
+            imagem = ImagemPizzaria(
+                pizzaria_id=pizzaria_id,
+                nome_arquivo=(arquivo.filename or "imagem")[:255],
+                tipo_conteudo=arquivo.content_type or "application/octet-stream",
+                conteudo=conteudo,
+                foto_perfil=is_foto_perfil,
+            )
+            session.add(imagem)
+        else:
+            imagem.nome_arquivo = (arquivo.filename or "imagem")[:255]
+            imagem.tipo_conteudo = arquivo.content_type or "application/octet-stream"
+            imagem.conteudo = conteudo
+        registros.append(imagem)
+    session.commit()
+    return [
+        ImagemResposta(id=imagem.id, url=f"/pizzarias/{pizzaria_id}/imagens/{imagem.id}")
+        for imagem in registros
+    ]
+
+
+@app.get("/pizzarias/{pizzaria_id}/imagens/{imagem_id}")
+def obter_imagem(
+    pizzaria_id: int,
+    imagem_id: int,
+    session: SessaoBanco,
+    _: ContaOpcional,
+):
+    imagem = session.get(ImagemPizzaria, imagem_id)
+    if imagem is None or imagem.pizzaria_id != pizzaria_id:
+        raise HTTPException(status_code=404, detail="Imagem não encontrada")
+    return Response(
+        content=imagem.conteudo,
+        media_type=imagem.tipo_conteudo,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@app.delete(
+    "/pizzarias/{pizzaria_id}/imagens/{imagem_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def deletar_imagem(
+    pizzaria_id: int,
+    imagem_id: int,
+    session: SessaoBanco,
+    _: Administrador,
+):
+    imagem = session.get(ImagemPizzaria, imagem_id)
+    if imagem is None or imagem.pizzaria_id != pizzaria_id:
+        raise HTTPException(status_code=404, detail="Imagem não encontrada")
+    session.delete(imagem)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get(
+    "/pizzarias/{pizzaria_id}/comentarios",
+    response_model=list[ComentarioResposta],
+)
+def listar_comentarios(
+    pizzaria_id: int, session: SessaoBanco, conta: ContaAtual
+):
+    buscar_pizzaria(pizzaria_id, session)
+    comentarios = session.scalars(
+        select(ComentarioPizzaria)
+        .where(
+            ComentarioPizzaria.pizzaria_id == pizzaria_id,
+            (
+                (ComentarioPizzaria.publico.is_(True))
+                & (
+                    (ComentarioPizzaria.removido_em.is_(None))
+                    | (ComentarioPizzaria.conta_id == conta.id)
+                    | (conta.papel == "admin")
+                )
+            )
+            | (ComentarioPizzaria.conta_id == conta.id),
+        )
+        .order_by(ComentarioPizzaria.criado_em.desc())
+    ).all()
+    return [
+        ComentarioResposta(
+            id=comentario.id,
+            autor=comentario.conta.nome,
+            conteudo=comentario.conteudo,
+            publico=comentario.publico,
+            meu=comentario.conta_id == conta.id,
+            criado_em=comentario.criado_em,
+            removido=comentario.removido_em is not None,
+            motivo_remocao=(
+                comentario.motivo_remocao
+                if comentario.removido_em is not None
+                and (conta.papel == "admin" or comentario.conta_id == conta.id)
+                else None
+            ),
+        )
+        for comentario in comentarios
+    ]
+
+
+@app.post(
+    "/pizzarias/{pizzaria_id}/comentarios",
+    response_model=ComentarioResposta,
+    status_code=status.HTTP_201_CREATED,
+)
+def criar_comentario(
+    pizzaria_id: int,
+    dados: ComentarioCriacao,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    buscar_pizzaria(pizzaria_id, session)
+    comentario = ComentarioPizzaria(
+        pizzaria_id=pizzaria_id,
+        conta_id=conta.id,
+        conteudo=dados.conteudo.strip(),
+        publico=dados.publico,
+    )
+    if not comentario.conteudo:
+        raise HTTPException(status_code=422, detail="O comentário não pode ficar vazio")
+    session.add(comentario)
+    session.commit()
+    session.refresh(comentario)
+    return ComentarioResposta(
+        id=comentario.id,
+        autor=conta.nome,
+        conteudo=comentario.conteudo,
+        publico=comentario.publico,
+        meu=True,
+        criado_em=comentario.criado_em,
+        removido=False,
+        motivo_remocao=None,
+    )
+
+
+def buscar_comentario_proprio(
+    comentario_id: int, conta: Conta, session: Session
+) -> ComentarioPizzaria:
+    comentario = session.get(ComentarioPizzaria, comentario_id)
+    if comentario is None or comentario.conta_id != conta.id:
+        raise HTTPException(status_code=404, detail="Comentário não encontrado")
+    return comentario
+
+
+@app.patch(
+    "/pizzarias/{pizzaria_id}/comentarios/{comentario_id}",
+    response_model=ComentarioResposta,
+)
+def atualizar_comentario(
+    pizzaria_id: int,
+    comentario_id: int,
+    dados: ComentarioAtualizacao,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    comentario = buscar_comentario_proprio(comentario_id, conta, session)
+    if comentario.pizzaria_id != pizzaria_id:
+        raise HTTPException(status_code=404, detail="Comentário não encontrado")
+    if comentario.removido_em is not None:
+        raise HTTPException(
+            status_code=409, detail="Um comentário moderado não pode ser editado"
+        )
+    comentario.conteudo = dados.conteudo.strip()
+    comentario.publico = dados.publico
+    if not comentario.conteudo:
+        raise HTTPException(status_code=422, detail="O comentário não pode ficar vazio")
+    session.commit()
+    session.refresh(comentario)
+    return ComentarioResposta(
+        id=comentario.id,
+        autor=conta.nome,
+        conteudo=comentario.conteudo,
+        publico=comentario.publico,
+        meu=True,
+        criado_em=comentario.criado_em,
+        removido=False,
+        motivo_remocao=None,
+    )
+
+
+@app.delete(
+    "/pizzarias/{pizzaria_id}/comentarios/{comentario_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def deletar_comentario(
+    pizzaria_id: int,
+    comentario_id: int,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    comentario = buscar_comentario_proprio(comentario_id, conta, session)
+    if comentario.pizzaria_id != pizzaria_id:
+        raise HTTPException(status_code=404, detail="Comentário não encontrado")
+    if comentario.removido_em is not None:
+        raise HTTPException(
+            status_code=409, detail="Este comentário já foi moderado"
+        )
+    if conta.papel == "admin" and comentario.publico:
+        raise HTTPException(
+            status_code=403,
+            detail="Comentários públicos devem ser removidos pela rota de moderação",
+        )
+    session.delete(comentario)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/pizzarias/{pizzaria_id}/comentarios/{comentario_id}/moderacao/remover",
+    response_model=ComentarioResposta,
+)
+def moderar_comentario_publico(
+    pizzaria_id: int,
+    comentario_id: int,
+    dados: ModeracaoComentario,
+    session: SessaoBanco,
+    admin: Administrador,
+):
+    comentario = session.get(ComentarioPizzaria, comentario_id)
+    if comentario is None or comentario.pizzaria_id != pizzaria_id:
+        raise HTTPException(status_code=404, detail="Comentário não encontrado")
+    if not comentario.publico:
+        raise HTTPException(
+            status_code=403,
+            detail="Administradores só podem moderar comentários públicos",
+        )
+    if comentario.removido_em is not None:
+        raise HTTPException(status_code=409, detail="Este comentário já foi moderado")
+    motivo = dados.motivo.strip()
+    if len(motivo) < 3:
+        raise HTTPException(
+            status_code=422, detail="Informe um motivo com ao menos 3 caracteres"
+        )
+    comentario.removido_em = datetime.now().astimezone()
+    comentario.motivo_remocao = motivo
+    comentario.removido_por_admin_id = admin.id
+    session.commit()
+    session.refresh(comentario)
+    return ComentarioResposta(
+        id=comentario.id,
+        autor=comentario.conta.nome,
+        conteudo=comentario.conteudo,
+        publico=True,
+        meu=comentario.conta_id == admin.id,
+        criado_em=comentario.criado_em,
+        removido=True,
+        motivo_remocao=motivo,
+    )

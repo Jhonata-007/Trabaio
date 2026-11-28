@@ -1,0 +1,454 @@
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  Avatar,
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  IconButton,
+  Paper,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
+import GavelOutlinedIcon from "@mui/icons-material/GavelOutlined";
+import { request } from "../api.js";
+
+const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+
+function formatPrice(price) {
+  if (price == null) return "Preço não informado";
+  return `Média de ${new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(price))} por pessoa`;
+}
+
+export function PizzariaDetailsDialog({
+  pizzaria,
+  open,
+  onClose,
+  isAdmin = false,
+  canComment = true,
+}) {
+  const [comments, setComments] = useState([]);
+  const [comment, setComment] = useState("");
+  const [isPublic, setIsPublic] = useState(true);
+  const [editingId, setEditingId] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [moderating, setModerating] = useState(null);
+  const [moderationReason, setModerationReason] = useState("");
+  const [moderationError, setModerationError] = useState("");
+
+  async function loadComments() {
+    if (!pizzaria) return;
+    setLoading(true);
+    setError("");
+    try {
+      setComments(
+        await request(`/api/pizzarias/${pizzaria.id}/comentarios`),
+      );
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setComments([]);
+    setComment("");
+    setIsPublic(true);
+    setEditingId(null);
+    setModerating(null);
+    setModerationReason("");
+    setModerationError("");
+    if (open && canComment) loadComments();
+  }, [open, pizzaria?.id, canComment]);
+
+  async function submitComment(event) {
+    event.preventDefault();
+    const body = { conteudo: comment.trim(), publico: isPublic };
+    if (!body.conteudo) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (editingId) {
+        await request(
+          `/api/pizzarias/${pizzaria.id}/comentarios/${editingId}`,
+          { method: "PATCH", body: JSON.stringify(body) },
+        );
+      } else {
+        await request(`/api/pizzarias/${pizzaria.id}/comentarios`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
+      setComment("");
+      setEditingId(null);
+      setIsPublic(true);
+      await loadComments();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEditing(item) {
+    setEditingId(item.id);
+    setComment(item.conteudo);
+    setIsPublic(item.publico);
+  }
+
+  async function deleteComment(item) {
+    setSaving(true);
+    setError("");
+    try {
+      await request(
+        `/api/pizzarias/${pizzaria.id}/comentarios/${item.id}`,
+        { method: "DELETE" },
+      );
+      await loadComments();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moderateComment(event) {
+    event.preventDefault();
+    const motivo = moderationReason.trim();
+    if (!moderating || motivo.length < 3) {
+      setError("Informe um motivo com ao menos 3 caracteres.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await request(
+        `/api/pizzarias/${pizzaria.id}/comentarios/${moderating.id}/moderacao/remover`,
+        { method: "POST", body: JSON.stringify({ motivo }) },
+      );
+      setModerating(null);
+      setModerationReason("");
+      setModerationError("");
+      await loadComments();
+    } catch (requestError) {
+      setModerationError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const hours = [...(pizzaria?.horarios ?? [])].sort(
+    (a, b) => WEEK.indexOf(a.dia) - WEEK.indexOf(b.dia),
+  );
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+      {pizzaria && (
+        <>
+          <DialogTitle className="details-dialog-title">
+            <Box>
+              <Typography className="eyebrow">DETALHES DO LUGAR</Typography>
+              <Typography className="form-heading" variant="h2">
+                {pizzaria.nome}
+              </Typography>
+            </Box>
+            <IconButton aria-label="Fechar" onClick={onClose}>
+              <CloseRoundedIcon />
+            </IconButton>
+          </DialogTitle>
+          <DialogContent className="details-dialog-content">
+            <Box className={`details-layout${canComment ? "" : " details-layout-visitor"}`}>
+              <Box>
+                {pizzaria.foto_perfil && (
+                  <img
+                    className="details-profile-image"
+                    src={`/api${pizzaria.foto_perfil.url}`}
+                    alt={`Foto de perfil de ${pizzaria.nome}`}
+                  />
+                )}
+                {pizzaria.imagens?.length > 0 ? (
+                  <Box className="details-gallery">
+                    {pizzaria.imagens.map((image) => (
+                      <img
+                        key={image.id}
+                        src={`/api${image.url}`}
+                        alt={`Foto de ${pizzaria.nome}`}
+                      />
+                    ))}
+                  </Box>
+                ) : !pizzaria.foto_perfil ? (
+                  <Box className="details-image-placeholder">
+                    <Avatar className="empty-avatar">
+                      <ForumOutlinedIcon />
+                    </Avatar>
+                    <Typography color="text.secondary">
+                      Ainda não há fotos deste lugar.
+                    </Typography>
+                  </Box>
+                ) : null}
+                <Paper className="details-info-card" elevation={0}>
+                  <Typography className="detail-text">
+                    {pizzaria.rua}, {pizzaria.bairro}
+                  </Typography>
+                  <Typography className="detail-text">
+                    Telefone: {pizzaria.telefone}
+                  </Typography>
+                  <Typography className="details-price">
+                    {formatPrice(pizzaria.preco_medio)}
+                  </Typography>
+                  {pizzaria.descricao && (
+                    <Typography className="details-description">
+                      {pizzaria.descricao}
+                    </Typography>
+                  )}
+                  <Typography className="coordinate-title" sx={{ mt: 2, mb: 1 }}>
+                    Horários
+                  </Typography>
+                  {hours.length > 0 ? (
+                    <Stack spacing={0.75}>
+                      {hours.map((item) => (
+                        <Stack
+                          key={item.dia}
+                          direction="row"
+                          justifyContent="space-between"
+                          className="details-hours-row"
+                        >
+                          <Typography className="detail-text">{item.dia}</Typography>
+                          <Typography className="detail-text">
+                            {item.abre}–{item.fecha}
+                          </Typography>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  ) : (
+                    <Typography className="detail-text">
+                      {pizzaria.horario_funcionamento}
+                    </Typography>
+                  )}
+                  {pizzaria.coordenada && (
+                    <Typography className="coordinate-hint">
+                      Localização: {pizzaria.coordenada.latitude},{" "}
+                      {pizzaria.coordenada.longitude}
+                    </Typography>
+                  )}
+                </Paper>
+              </Box>
+
+              {canComment && (
+                <Box className="comments-panel">
+                <Typography className="coordinate-title" variant="h3">
+                  Comentários e notas
+                </Typography>
+                <Typography className="coordinate-hint">
+                  Compartilhe sua experiência ou deixe uma nota particular.
+                </Typography>
+                {error && (
+                  <Alert severity="error" sx={{ mt: 1.5 }}>
+                    {error}
+                  </Alert>
+                )}
+                <Box component="form" onSubmit={submitComment} className="comment-form">
+                  <TextField
+                    label={editingId ? "Editar seu comentário" : "Escreva um comentário"}
+                    value={comment}
+                    onChange={(event) => setComment(event.target.value)}
+                    multiline
+                    minRows={3}
+                    maxRows={6}
+                    fullWidth
+                    required
+                    inputProps={{ maxLength: 2000 }}
+                  />
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={isPublic}
+                        onChange={(event) => setIsPublic(event.target.checked)}
+                        size="small"
+                      />
+                    }
+                    label={
+                      <Typography className="detail-text">
+                        {isPublic
+                          ? "Público: outros usuários poderão ler"
+                          : "Privado: somente você poderá ler"}
+                      </Typography>
+                    }
+                  />
+                  <Stack direction="row" spacing={1} justifyContent="flex-end">
+                    {editingId && (
+                      <Button
+                        color="inherit"
+                        disabled={saving}
+                        onClick={() => {
+                          setEditingId(null);
+                          setComment("");
+                          setIsPublic(true);
+                        }}
+                      >
+                        Cancelar edição
+                      </Button>
+                    )}
+                    <Button type="submit" variant="contained" disabled={saving}>
+                      {saving ? <CircularProgress size={18} /> : editingId ? "Salvar" : "Publicar"}
+                    </Button>
+                  </Stack>
+                </Box>
+
+                <Box className="comments-list">
+                  {loading ? (
+                    <Box className="comments-loading">
+                      <CircularProgress size={22} />
+                    </Box>
+                  ) : comments.length === 0 ? (
+                    <Typography className="comments-empty">
+                      Ainda não há comentários visíveis. Seja a primeira pessoa
+                      a compartilhar uma dica!
+                    </Typography>
+                  ) : (
+                    comments.map((item) => (
+                      <Paper className="comment-card" key={item.id} elevation={0}>
+                        <Stack
+                          direction="row"
+                          justifyContent="space-between"
+                          alignItems="flex-start"
+                          spacing={1}
+                        >
+                          <Box>
+                            <Typography className="comment-author">
+                              {item.autor}
+                            </Typography>
+                            <Typography className="comment-visibility">
+                              {item.publico ? "Público" : "Privado · só você"}
+                            </Typography>
+                          </Box>
+                          {item.meu &&
+                            !item.removido &&
+                            !(isAdmin && item.publico) && (
+                            <Stack direction="row" spacing={0}>
+                              <IconButton
+                                aria-label="Editar comentário"
+                                size="small"
+                                onClick={() => startEditing(item)}
+                                disabled={saving}
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                aria-label="Excluir comentário"
+                                size="small"
+                                onClick={() => deleteComment(item)}
+                                disabled={saving}
+                              >
+                                <DeleteOutlineRoundedIcon fontSize="small" />
+                              </IconButton>
+                            </Stack>
+                          )}
+                          {isAdmin && item.publico && !item.removido && (
+                            <IconButton
+                              aria-label="Remover comentário público"
+                              size="small"
+                              color="error"
+                              onClick={() => {
+                                setModerating(item);
+                                setModerationReason("");
+                                setModerationError("");
+                              }}
+                              disabled={saving}
+                            >
+                              <GavelOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          )}
+                        </Stack>
+                        <Typography className="comment-content">
+                          {item.conteudo}
+                        </Typography>
+                        {item.removido && (
+                          <Alert severity="warning" className="moderated-comment">
+                            Comentário removido pela administração.
+                            {item.motivo_remocao && (
+                              <Typography component="span" sx={{ display: "block", mt: 0.5 }}>
+                                Motivo: {item.motivo_remocao}
+                              </Typography>
+                            )}
+                          </Alert>
+                        )}
+                      </Paper>
+                    ))
+                  )}
+                </Box>
+                </Box>
+              )}
+            </Box>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={onClose} color="inherit">
+              Fechar
+            </Button>
+          </DialogActions>
+        </>
+      )}
+      <Dialog
+        open={Boolean(moderating)}
+        onClose={() => !saving && setModerating(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <Box component="form" onSubmit={moderateComment}>
+          <DialogTitle>Remover comentário público?</DialogTitle>
+          <DialogContent>
+            <Typography color="text.secondary" sx={{ mb: 2 }}>
+              O comentário será ocultado para os outros usuários. O motivo ficará visível somente para você e para quem escreveu.
+            </Typography>
+            {moderationError && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {moderationError}
+              </Alert>
+            )}
+            <TextField
+              label="Motivo da remoção"
+              value={moderationReason}
+              onChange={(event) => setModerationReason(event.target.value)}
+              required
+              fullWidth
+              multiline
+              minRows={2}
+              inputProps={{ maxLength: 500, minLength: 3 }}
+            />
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setModerating(null)} disabled={saving} color="inherit">
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              color="error"
+              variant="contained"
+              disabled={saving || moderationReason.trim().length < 3}
+              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <GavelOutlinedIcon />}
+            >
+              Remover comentário
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+    </Dialog>
+  );
+}
