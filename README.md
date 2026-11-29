@@ -97,6 +97,9 @@ A documentação interativa fica em <http://127.0.0.1:8000/docs>.
 | `POST` | `/auth/register` | Criar conta comum |
 | `POST` | `/auth/login` | Entrar |
 | `GET` | `/auth/me` | Consultar conta atual |
+| `POST` | `/auth/me/foto` | Enviar ou atualizar foto de perfil |
+| `GET` | `/auth/me/foto` | Visualizar foto de perfil |
+| `DELETE` | `/auth/me/foto` | Remover foto de perfil |
 | `POST` | `/auth/logout` | Sair |
 | `POST` | `/pizzarias` | Criar pizzaria |
 | `GET` | `/pizzarias` | Listar pizzarias |
@@ -107,8 +110,10 @@ A documentação interativa fica em <http://127.0.0.1:8000/docs>.
 | `POST` | `/pizzarias/{id}/imagens` | Adicionar imagens (administrador) |
 | `GET` | `/pizzarias/{id}/imagens/{imagem_id}` | Visualizar foto de perfil ou da galeria |
 | `DELETE` | `/pizzarias/{id}/imagens/{imagem_id}` | Remover imagem (administrador) |
-| `GET` | `/pizzarias/{id}/comentarios` | Listar comentários públicos e notas próprias |
-| `POST` | `/pizzarias/{id}/comentarios` | Criar comentário ou nota |
+| `GET` | `/pizzarias/{id}/comentarios` | Listar comentários públicos e os próprios |
+| `POST` | `/pizzarias/{id}/comentarios` | Criar comentário com nota opcional de 1 a 5 |
+| `PATCH` | `/pizzarias/{id}/comentarios/{comentario_id}` | Editar comentário e nota próprios |
+| `DELETE` | `/pizzarias/{id}/comentarios/{comentario_id}` | Excluir comentário próprio |
 | `POST` | `/pizzarias/{id}/comentarios/{comentario_id}/moderacao/remover` | Moderar comentário público (administrador) |
 
 As rotas de pizzarias exigem login; criação, edição e exclusão exigem a conta
@@ -135,4 +140,11 @@ Exemplo de corpo para criar:
 Envie a foto de perfil no campo multipart `foto_perfil` e as imagens adicionais
 no campo `arquivos` para `/pizzarias/{id}/imagens`.
 `descricao`, `preco_medio` e `coordenada` são opcionais. Para uma nota privada,
-envie `"publico": false` ao criar um comentário.
+envie `"publico": false` ao criar um comentário. Inclua `"nota": 1` a `"nota": 5`
+para avaliar a pizzaria; esse campo é opcional. A média e a quantidade de notas
+públicas não moderadas são retornadas como `media_nota` e `total_notas` nos dados
+da pizzaria. Notas em comentários privados não entram na média.
+
+Para enviar a foto do perfil da conta, use multipart no endpoint
+`/auth/me/foto`, com o arquivo no campo `arquivo`. São aceitos JPEG, PNG ou WebP
+de até 5 MB.

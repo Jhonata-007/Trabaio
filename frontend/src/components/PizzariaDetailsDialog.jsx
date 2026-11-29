@@ -13,6 +13,7 @@ import {
   FormControlLabel,
   IconButton,
   Paper,
+  Rating,
   Stack,
   TextField,
   Typography,
@@ -38,11 +39,13 @@ export function PizzariaDetailsDialog({
   pizzaria,
   open,
   onClose,
+  onPizzariaUpdated = async () => {},
   isAdmin = false,
   canComment = true,
 }) {
   const [comments, setComments] = useState([]);
   const [comment, setComment] = useState("");
+  const [nota, setNota] = useState(null);
   const [isPublic, setIsPublic] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -70,6 +73,7 @@ export function PizzariaDetailsDialog({
   useEffect(() => {
     setComments([]);
     setComment("");
+    setNota(null);
     setIsPublic(true);
     setEditingId(null);
     setModerating(null);
@@ -80,7 +84,7 @@ export function PizzariaDetailsDialog({
 
   async function submitComment(event) {
     event.preventDefault();
-    const body = { conteudo: comment.trim(), publico: isPublic };
+    const body = { conteudo: comment.trim(), publico: isPublic, nota };
     if (!body.conteudo) return;
     setSaving(true);
     setError("");
@@ -97,9 +101,11 @@ export function PizzariaDetailsDialog({
         });
       }
       setComment("");
+      setNota(null);
       setEditingId(null);
       setIsPublic(true);
       await loadComments();
+      await onPizzariaUpdated();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -110,6 +116,7 @@ export function PizzariaDetailsDialog({
   function startEditing(item) {
     setEditingId(item.id);
     setComment(item.conteudo);
+    setNota(item.nota ?? null);
     setIsPublic(item.publico);
   }
 
@@ -122,6 +129,7 @@ export function PizzariaDetailsDialog({
         { method: "DELETE" },
       );
       await loadComments();
+      await onPizzariaUpdated();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -147,6 +155,7 @@ export function PizzariaDetailsDialog({
       setModerationReason("");
       setModerationError("");
       await loadComments();
+      await onPizzariaUpdated();
     } catch (requestError) {
       setModerationError(requestError.message);
     } finally {
@@ -168,6 +177,21 @@ export function PizzariaDetailsDialog({
               <Typography className="form-heading" variant="h2">
                 {pizzaria.nome}
               </Typography>
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5 }}>
+                <Rating
+                  value={pizzaria.media_nota ?? 0}
+                  precision={0.1}
+                  readOnly
+                  size="small"
+                />
+                <Typography className="pizzeria-rating-caption">
+                  {pizzaria.media_nota == null
+                    ? "Ainda sem avaliações"
+                    : `${Number(pizzaria.media_nota).toFixed(1)} · ${pizzaria.total_notas} ${
+                        pizzaria.total_notas === 1 ? "nota" : "notas"
+                      }`}
+                </Typography>
+              </Stack>
             </Box>
             <IconButton aria-label="Fechar" onClick={onClose}>
               <CloseRoundedIcon />
@@ -257,7 +281,7 @@ export function PizzariaDetailsDialog({
                   Comentários e notas
                 </Typography>
                 <Typography className="coordinate-hint">
-                  Compartilhe sua experiência ou deixe uma nota particular.
+                  A nota é opcional. Apenas notas em comentários públicos entram na média.
                 </Typography>
                 {error && (
                   <Alert severity="error" sx={{ mt: 1.5 }}>
@@ -276,6 +300,26 @@ export function PizzariaDetailsDialog({
                     required
                     inputProps={{ maxLength: 2000 }}
                   />
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    <Typography className="detail-text">Sua nota (opcional)</Typography>
+                    <Rating
+                      value={nota}
+                      onChange={(_, value) => setNota(value)}
+                      precision={1}
+                      disabled={saving}
+                      getLabelText={(value) => `${value} ${value === 1 ? "estrela" : "estrelas"}`}
+                    />
+                    {nota != null && (
+                      <Button
+                        size="small"
+                        color="inherit"
+                        onClick={() => setNota(null)}
+                        disabled={saving}
+                      >
+                        Limpar
+                      </Button>
+                    )}
+                  </Stack>
                   <FormControlLabel
                     control={
                       <Checkbox
@@ -300,6 +344,7 @@ export function PizzariaDetailsDialog({
                         onClick={() => {
                           setEditingId(null);
                           setComment("");
+                          setNota(null);
                           setIsPublic(true);
                         }}
                       >
@@ -380,6 +425,14 @@ export function PizzariaDetailsDialog({
                         <Typography className="comment-content">
                           {item.conteudo}
                         </Typography>
+                        {item.nota != null && (
+                          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.75 }}>
+                            <Rating value={item.nota} readOnly size="small" />
+                            <Typography className="pizzeria-rating-caption">
+                              {item.nota}/5
+                            </Typography>
+                          </Stack>
+                        )}
                         {item.removido && (
                           <Alert severity="warning" className="moderated-comment">
                             Comentário removido pela administração.

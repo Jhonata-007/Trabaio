@@ -91,6 +91,17 @@ input {
   text-overflow: ellipsis;
 }
 
+.topbar-profile-avatar {
+  width: 25px !important;
+  height: 25px !important;
+  font-size: 12px !important;
+}
+
+.pizzeria-rating-caption {
+  color: #858076;
+  font-size: 11px !important;
+}
+
 .section-navigation {
   display: flex;
   align-items: center;
@@ -988,6 +999,47 @@ input {
   align-items: flex-start;
   justify-content: space-between;
   padding: 25px 28px 17px !important;
+}
+
+.profile-dialog-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 25px 28px 17px !important;
+}
+
+.profile-dialog-content {
+  padding: 8px 28px 20px !important;
+}
+
+.user-profile-avatar {
+  width: 76px !important;
+  height: 76px !important;
+  background: #c3472b !important;
+  font-size: 28px !important;
+}
+
+.profile-username {
+  color: #30291f;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+}
+
+.profile-favorites {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid #eeece6;
+}
+
+.profile-favorites .MuiListItemText-primary {
+  color: #30291f;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.profile-favorites .MuiListItemText-secondary {
+  color: #858076;
+  font-size: 11px;
 }
 
 .details-dialog-content {

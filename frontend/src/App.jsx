@@ -18,6 +18,7 @@ import {
   IconButton,
   InputAdornment,
   Checkbox,
+  Rating,
   Snackbar,
   Stack,
   TextField,
@@ -43,6 +44,7 @@ import { request } from "./api.js";
 import { AuthPage } from "./components/AuthPage.jsx";
 import { PizzariaDetailsDialog } from "./components/PizzariaDetailsDialog.jsx";
 import { PizzariaDialog } from "./components/PizzariaDialog.jsx";
+import { ProfileDialog } from "./components/ProfileDialog.jsx";
 import "./styles.css";
 
 const API_URL = "/api/pizzarias";
@@ -148,6 +150,14 @@ function PizzariaCard({
               {pizzaria.nome}
             </Typography>
             <Typography className="neighborhood-label">{pizzaria.bairro}</Typography>
+            {pizzaria.media_nota != null && (
+              <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.4 }}>
+                <Rating value={pizzaria.media_nota} precision={0.1} readOnly size="small" />
+                <Typography className="pizzeria-rating-caption">
+                  {Number(pizzaria.media_nota).toFixed(1)} ({pizzaria.total_notas})
+                </Typography>
+              </Stack>
+            )}
           </Box>
           <Stack direction="row" spacing={0.25}>
             {onFavorite && (
@@ -402,6 +412,7 @@ export default function App() {
   const [editingList, setEditingList] = useState(null);
   const [listPickerPizzeria, setListPickerPizzeria] = useState(null);
   const [listToDelete, setListToDelete] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [detailsPizzaria, setDetailsPizzaria] = useState(null);
@@ -554,6 +565,28 @@ export default function App() {
         { method: alreadyFavorite ? "DELETE" : "PUT" },
       );
       await loadListas();
+    } catch (error) {
+      showNotice(error.message, "error");
+    }
+  }
+
+  async function refreshPizzaria(pizzariaId) {
+    try {
+      const updatedPizzaria = await request(`${API_URL}/${pizzariaId}`);
+      setPizzarias((current) =>
+        current.map((item) => item.id === pizzariaId ? updatedPizzaria : item),
+      );
+      setListas((current) =>
+        current.map((lista) => ({
+          ...lista,
+          pizzarias: lista.pizzarias.map((item) =>
+            item.id === pizzariaId ? updatedPizzaria : item,
+          ),
+        })),
+      );
+      setDetailsPizzaria((current) =>
+        current?.id === pizzariaId ? updatedPizzaria : current,
+      );
     } catch (error) {
       showNotice(error.message, "error");
     }
@@ -768,6 +801,23 @@ export default function App() {
               className="topbar-chip"
             />
             <Typography className="signed-in-name">{account.nome}</Typography>
+            {!isVisitor && (
+              <Button
+                size="small"
+                color="inherit"
+                startIcon={
+                  <Avatar
+                    className="topbar-profile-avatar"
+                    src={account.foto_perfil_url ? `/api${account.foto_perfil_url}` : undefined}
+                  >
+                    {account.nome[0]?.toUpperCase()}
+                  </Avatar>
+                }
+                onClick={() => setProfileOpen(true)}
+              >
+                Perfil
+              </Button>
+            )}
             <IconButton aria-label="Sair da conta" onClick={logout} size="small">
               <LogoutRoundedIcon fontSize="small" />
             </IconButton>
@@ -1041,8 +1091,22 @@ export default function App() {
         open={Boolean(detailsPizzaria)}
         isAdmin={isAdmin}
         canComment={!isVisitor}
+        onPizzariaUpdated={() => detailsPizzaria && refreshPizzaria(detailsPizzaria.id)}
         onClose={() => setDetailsPizzaria(null)}
       />
+      {!isVisitor && (
+        <ProfileDialog
+          open={profileOpen}
+          account={account}
+          favoriteList={favoriteList}
+          onClose={() => setProfileOpen(false)}
+          onAccountUpdated={setAccount}
+          onSelectPizzeria={(pizzaria) => {
+            setProfileOpen(false);
+            setDetailsPizzaria(pizzaria);
+          }}
+        />
+      )}
       {!isVisitor && <ListaDialog
         open={listDialogOpen}
         lista={editingList}

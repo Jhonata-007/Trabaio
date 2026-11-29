@@ -88,6 +88,26 @@ class Pizzaria(Base):
         return self.horarios_json or []
 
     @property
+    def media_nota(self) -> float | None:
+        notas = [
+            comentario.nota
+            for comentario in self.comentarios
+            if comentario.publico
+            and comentario.removido_em is None
+            and comentario.nota is not None
+        ]
+        return sum(notas) / len(notas) if notas else None
+
+    @property
+    def total_notas(self) -> int:
+        return sum(
+            comentario.publico
+            and comentario.removido_em is None
+            and comentario.nota is not None
+            for comentario in self.comentarios
+        )
+
+    @property
     def imagens(self) -> list[dict[str, str | int]]:
         return [
             {"id": imagem.id, "url": f"/pizzarias/{self.id}/imagens/{imagem.id}"}
@@ -116,6 +136,8 @@ class Conta(Base):
     nome: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     papel: Mapped[str] = mapped_column(String(20), nullable=False, default="usuario")
+    foto_perfil_conteudo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    foto_perfil_tipo: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
 
 class ListaUsuario(Base):
@@ -172,6 +194,7 @@ class ComentarioPizzaria(Base):
         ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True
     )
     conteudo: Mapped[str] = mapped_column(Text, nullable=False)
+    nota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     publico: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     removido_em: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -195,6 +218,7 @@ class Credenciais(BaseModel):
 class ContaResposta(BaseModel):
     nome: str
     papel: str
+    foto_perfil_url: str | None = None
 
 
 class Coordenada(BaseModel):
@@ -289,22 +313,27 @@ class PizzariaResposta(PizzariaCampos):
     horario_funcionamento: str
     imagens: list[ImagemResposta]
     foto_perfil: ImagemResposta | None
+    media_nota: float | None
+    total_notas: int
 
 
 class ComentarioCriacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=2000)
     publico: bool = True
+    nota: int | None = Field(default=None, ge=1, le=5)
 
 
 class ComentarioAtualizacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=2000)
     publico: bool
+    nota: int | None = Field(default=None, ge=1, le=5)
 
 
 class ComentarioResposta(BaseModel):
     id: int
     autor: str
     conteudo: str
+    nota: int | None
     publico: bool
     meu: bool
     criado_em: datetime
@@ -442,6 +471,21 @@ async def lifespan(_: FastAPI):
             connection.execute(
                 text("ALTER TABLE pizzarias ADD COLUMN preco_medio NUMERIC(10, 2)")
             )
+        if inspect(engine).has_table("contas"):
+            colunas_contas = {
+                coluna["name"] for coluna in inspect(engine).get_columns("contas")
+            }
+            if "foto_perfil_conteudo" not in colunas_contas:
+                connection.execute(
+                    text(
+                        "ALTER TABLE contas ADD COLUMN foto_perfil_conteudo "
+                        f"{LargeBinary().compile(dialect=engine.dialect)}"
+                    )
+                )
+            if "foto_perfil_tipo" not in colunas_contas:
+                connection.execute(
+                    text("ALTER TABLE contas ADD COLUMN foto_perfil_tipo VARCHAR(30)")
+                )
         if inspect(engine).has_table("imagens_pizzaria"):
             colunas_imagens = {
                 coluna["name"]
@@ -459,6 +503,10 @@ async def lifespan(_: FastAPI):
                 coluna["name"]
                 for coluna in inspect(engine).get_columns("comentarios_pizzaria")
             }
+            if "nota" not in colunas_comentarios:
+                connection.execute(
+                    text("ALTER TABLE comentarios_pizzaria ADD COLUMN nota INTEGER")
+                )
             if "removido_em" not in colunas_comentarios:
                 connection.execute(
                     text("ALTER TABLE comentarios_pizzaria ADD COLUMN removido_em TIMESTAMP")
@@ -539,7 +587,7 @@ def registrar_conta(dados: Credenciais, session: SessaoBanco):
         ) from None
     garantir_lista_favoritos(session, conta.id)
     session.commit()
-    return ContaResposta(nome=conta.nome, papel=conta.papel)
+    return resposta_conta(conta)
 
 
 @app.post("/auth/login", response_model=ContaResposta)
@@ -554,7 +602,7 @@ def entrar(dados: Credenciais, request: Request, session: SessaoBanco):
         )
     request.session.clear()
     request.session["conta_id"] = conta.id
-    return ContaResposta(nome=conta.nome, papel=conta.papel)
+    return resposta_conta(conta)
 
 
 @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -565,7 +613,66 @@ def sair(request: Request):
 
 @app.get("/auth/me", response_model=ContaResposta)
 def conta_atual(conta: ContaAtual):
-    return ContaResposta(nome=conta.nome, papel=conta.papel)
+    return resposta_conta(conta)
+
+
+def resposta_conta(conta: Conta) -> ContaResposta:
+    return ContaResposta(
+        nome=conta.nome,
+        papel=conta.papel,
+        foto_perfil_url="/auth/me/foto" if conta.foto_perfil_conteudo else None,
+    )
+
+
+@app.post("/auth/me/foto", response_model=ContaResposta)
+async def atualizar_foto_perfil(
+    conta: ContaAtual,
+    session: SessaoBanco,
+    arquivo: Annotated[UploadFile, File()],
+):
+    assinaturas = {
+        "image/jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        "image/png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP",
+    }
+    tipo = arquivo.content_type or ""
+    try:
+        if tipo not in assinaturas:
+            raise HTTPException(status_code=415, detail="Use imagens JPEG, PNG ou WebP")
+        conteudo = await arquivo.read(5 * 1024 * 1024 + 1)
+        if len(conteudo) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="A imagem deve ter no máximo 5 MB")
+        if not assinaturas[tipo](conteudo):
+            raise HTTPException(
+                status_code=415,
+                detail="O conteúdo do arquivo não corresponde ao formato da imagem",
+            )
+    finally:
+        await arquivo.close()
+    conta.foto_perfil_conteudo = conteudo
+    conta.foto_perfil_tipo = tipo
+    session.commit()
+    session.refresh(conta)
+    return resposta_conta(conta)
+
+
+@app.get("/auth/me/foto")
+def obter_foto_perfil(conta: ContaAtual):
+    if not conta.foto_perfil_conteudo or not conta.foto_perfil_tipo:
+        raise HTTPException(status_code=404, detail="Foto de perfil não encontrada")
+    return Response(
+        content=conta.foto_perfil_conteudo,
+        media_type=conta.foto_perfil_tipo,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@app.delete("/auth/me/foto", response_model=ContaResposta)
+def remover_foto_perfil(conta: ContaAtual, session: SessaoBanco):
+    conta.foto_perfil_conteudo = None
+    conta.foto_perfil_tipo = None
+    session.commit()
+    return resposta_conta(conta)
 
 
 def buscar_lista_propria(lista_id: int, conta: Conta, session: Session) -> ListaUsuario:
@@ -985,6 +1092,7 @@ def listar_comentarios(
                 and (conta.papel == "admin" or comentario.conta_id == conta.id)
                 else None
             ),
+            nota=comentario.nota,
         )
         for comentario in comentarios
     ]
@@ -1007,6 +1115,7 @@ def criar_comentario(
         conta_id=conta.id,
         conteudo=dados.conteudo.strip(),
         publico=dados.publico,
+        nota=dados.nota,
     )
     if not comentario.conteudo:
         raise HTTPException(status_code=422, detail="O comentário não pode ficar vazio")
@@ -1022,6 +1131,7 @@ def criar_comentario(
         criado_em=comentario.criado_em,
         removido=False,
         motivo_remocao=None,
+        nota=comentario.nota,
     )
 
 
@@ -1054,6 +1164,7 @@ def atualizar_comentario(
         )
     comentario.conteudo = dados.conteudo.strip()
     comentario.publico = dados.publico
+    comentario.nota = dados.nota
     if not comentario.conteudo:
         raise HTTPException(status_code=422, detail="O comentário não pode ficar vazio")
     session.commit()
@@ -1067,6 +1178,7 @@ def atualizar_comentario(
         criado_em=comentario.criado_em,
         removido=False,
         motivo_remocao=None,
+        nota=comentario.nota,
     )
 
 
@@ -1137,4 +1249,5 @@ def moderar_comentario_publico(
         criado_em=comentario.criado_em,
         removido=True,
         motivo_remocao=motivo,
+        nota=comentario.nota,
     )
