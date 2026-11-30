@@ -26,16 +26,9 @@ import GavelOutlinedIcon from "@mui/icons-material/GavelOutlined";
 import MapOutlinedIcon from "@mui/icons-material/MapOutlined";
 import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 import { request } from "../api.js";
+import { PizzariaPreco } from "./PizzariaPreco.jsx";
 
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-
-function formatPrice(price) {
-  if (price == null) return "Preço não informado";
-  return `Média de ${new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(price))} por pessoa`;
-}
 
 export function PizzariaDetailsDialog({
   pizzaria,
@@ -56,6 +49,7 @@ export function PizzariaDetailsDialog({
   const [moderating, setModerating] = useState(null);
   const [moderationReason, setModerationReason] = useState("");
   const [moderationError, setModerationError] = useState("");
+  const [viewingProfile, setViewingProfile] = useState(null);
 
   async function loadComments() {
     if (!pizzaria) return;
@@ -81,6 +75,7 @@ export function PizzariaDetailsDialog({
     setModerating(null);
     setModerationReason("");
     setModerationError("");
+    setViewingProfile(null);
     if (open && canComment) loadComments();
   }, [open, pizzaria?.id, canComment]);
 
@@ -190,12 +185,33 @@ export function PizzariaDetailsDialog({
           alignItems="flex-start"
           spacing={1}
         >
-          <Box>
-            <Typography className="comment-author">{item.autor}</Typography>
-            <Typography className="comment-visibility">
-              {item.publico ? "Público" : "Privado · só você"}
-            </Typography>
-          </Box>
+          <Button
+            className="comment-profile-button"
+            onClick={() => setViewingProfile(item)}
+            aria-label={`Ver perfil de ${item.autor}`}
+            sx={{
+              p: 0,
+              minWidth: 0,
+              color: "inherit",
+              textAlign: "left",
+              textTransform: "none",
+              justifyContent: "flex-start",
+            }}
+          >
+            <Avatar
+              src={item.autor_foto_url ? `/api${item.autor_foto_url}` : undefined}
+              alt=""
+              sx={{ width: 36, height: 36, mr: 1 }}
+            >
+              {item.autor?.[0]?.toUpperCase()}
+            </Avatar>
+            <Box>
+              <Typography className="comment-author">{item.autor}</Typography>
+              <Typography className="comment-visibility">
+                {item.publico ? "Público" : "Privado · só você"}
+              </Typography>
+            </Box>
+          </Button>
           {item.meu &&
             !item.removido &&
             !(isAdmin && item.publico) && (
@@ -322,9 +338,12 @@ export function PizzariaDetailsDialog({
                   <Typography className="detail-text">
                     Telefone: {pizzaria.telefone}
                   </Typography>
-                  <Typography className="details-price">
-                    {formatPrice(pizzaria.preco_medio)}
-                  </Typography>
+                  <PizzariaPreco
+                    className="details-price"
+                    preco={pizzaria.preco_medio}
+                    precoPromocional={pizzaria.preco_promocional}
+                    descontoPercentual={pizzaria.desconto_percentual}
+                  />
                   {pizzaria.descricao && (
                     <Typography className="details-description">
                       {pizzaria.descricao}
@@ -528,6 +547,38 @@ export function PizzariaDetailsDialog({
           </DialogActions>
         </>
       )}
+      <Dialog
+        open={Boolean(viewingProfile)}
+        onClose={() => setViewingProfile(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Perfil</DialogTitle>
+        <DialogContent>
+          {viewingProfile && (
+            <Stack direction="row" spacing={2} alignItems="center" sx={{ py: 1 }}>
+              <Avatar
+                src={
+                  viewingProfile.autor_foto_url
+                    ? `/api${viewingProfile.autor_foto_url}`
+                    : undefined
+                }
+                sx={{ width: 64, height: 64 }}
+              >
+                {viewingProfile.autor?.[0]?.toUpperCase()}
+              </Avatar>
+              <Typography className="profile-username">
+                {viewingProfile.autor}
+              </Typography>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setViewingProfile(null)} color="inherit">
+            Fechar
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Dialog
         open={Boolean(moderating)}
         onClose={() => !saving && setModerating(null)}

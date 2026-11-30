@@ -30,6 +30,7 @@ import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import FavoriteBorderRoundedIcon from "@mui/icons-material/FavoriteBorderRounded";
 import ChatBubbleOutlineRoundedIcon from "@mui/icons-material/ChatBubbleOutlineRounded";
+import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
@@ -45,6 +46,7 @@ import { request } from "./api.js";
 import { AuthPage } from "./components/AuthPage.jsx";
 import { PizzariaDetailsDialog } from "./components/PizzariaDetailsDialog.jsx";
 import { PizzariaDialog } from "./components/PizzariaDialog.jsx";
+import { PizzariaPreco } from "./components/PizzariaPreco.jsx";
 import { ProfileDialog } from "./components/ProfileDialog.jsx";
 import "./styles.css";
 
@@ -105,6 +107,13 @@ function getPizzariaSearchText(pizzaria) {
       price.toFixed(2),
       price.toFixed(2).replace(".", ","),
       formatPrice(price),
+    );
+  }
+  if (pizzaria.preco_promocional != null) {
+    searchValues.push(
+      String(pizzaria.preco_promocional),
+      formatPrice(pizzaria.preco_promocional),
+      `${pizzaria.desconto_percentual}%`,
     );
   }
 
@@ -246,9 +255,12 @@ function PizzariaCard({
             </Box>
           )}
           {pizzaria.preco_medio != null && (
-            <Typography className="card-price">
-              {formatPrice(pizzaria.preco_medio)} <span>por pessoa</span>
-            </Typography>
+            <PizzariaPreco
+              className="card-price"
+              preco={pizzaria.preco_medio}
+              precoPromocional={pizzaria.preco_promocional}
+              descontoPercentual={pizzaria.desconto_percentual}
+            />
           )}
           {pizzaria.coordenada && (
             <Chip
@@ -483,6 +495,9 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [listasLoading, setListasLoading] = useState(true);
   const [publicListsLoading, setPublicListsLoading] = useState(true);
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -590,6 +605,19 @@ export default function App() {
 
   function showNotice(message, severity = "success") {
     setNotice({ message, severity });
+  }
+
+  async function loadLogs() {
+    setActiveSection("logs");
+    setLogsLoading(true);
+    setLogsError("");
+    try {
+      setLogs(await request("/api/admin/logs"));
+    } catch (error) {
+      setLogsError(error.message);
+    } finally {
+      setLogsLoading(false);
+    }
   }
 
   const favoriteList = listas.find((lista) => lista.favoritos);
@@ -998,19 +1026,32 @@ export default function App() {
               Favoritos
             </Button>
           )}
+          {isAdmin && (
+            <Button
+              variant={activeSection === "logs" ? "contained" : "text"}
+              startIcon={<HistoryRoundedIcon />}
+              onClick={loadLogs}
+            >
+              Registros
+            </Button>
+          )}
         </Box>
 
         <Box className="list-toolbar">
           <Box>
             <Typography className="section-title" variant="h2">
-              {activeSection === "pizzarias"
+              {activeSection === "logs"
+                ? "Registros de alterações"
+                : activeSection === "pizzarias"
                 ? "Pizzarias"
                 : activeSection === "novidades"
                   ? selectedList?.nome ?? "Novidades"
                   : selectedList?.nome ?? "Suas listas"}
             </Typography>
             <Typography className="section-subtitle">
-              {activeSection === "pizzarias"
+              {activeSection === "logs"
+                ? "Histórico administrativo. Dados de contas e senhas são omitidos."
+                : activeSection === "pizzarias"
                 ? `${pizzarias.length} ${pizzarias.length === 1 ? "lugar para descobrir" : "lugares para descobrir"}`
                 : activeSection === "novidades"
                   ? selectedList
@@ -1137,7 +1178,63 @@ export default function App() {
           </Box>
         )}
 
-        {activeSection === "novidades" && !selectedPublicListId ? (
+        {activeSection === "logs" ? (
+          logsLoading ? (
+            <Box className="state-panel">
+              <CircularProgress size={30} />
+              <Typography color="text.secondary">Carregando registros...</Typography>
+            </Box>
+          ) : logsError ? (
+            <Alert severity="error" action={
+              <Button color="inherit" size="small" onClick={loadLogs}>
+                Tentar novamente
+              </Button>
+            }>
+              Não foi possível carregar os registros: {logsError}
+            </Alert>
+          ) : logs.length ? (
+            <Stack spacing={1.5}>
+              {logs.map((log) => (
+                <Card key={log.id}>
+                  <CardContent>
+                    <Stack spacing={1}>
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <Chip size="small" label={log.acao} />
+                        <Typography fontWeight={600}>{log.entidade}</Typography>
+                        <Typography color="text.secondary">
+                          Registro {log.registro_id ?? "novo"}
+                        </Typography>
+                        <Typography color="text.secondary" sx={{ ml: "auto !important" }}>
+                          {new Date(log.criado_em).toLocaleString("pt-BR")}
+                        </Typography>
+                      </Stack>
+                      {Object.entries(log.alteracoes).map(([campo, valor]) => (
+                        <Typography key={campo} variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                          <strong>{campo}:</strong>{" "}
+                          {valor && typeof valor === "object" && "antes" in valor && "depois" in valor
+                            ? `${JSON.stringify(valor.antes)} → ${JSON.stringify(valor.depois)}`
+                            : JSON.stringify(valor)}
+                        </Typography>
+                      ))}
+                    </Stack>
+                  </CardContent>
+                </Card>
+              ))}
+            </Stack>
+          ) : (
+            <Box className="empty-state">
+              <Avatar className="empty-avatar">
+                <HistoryRoundedIcon />
+              </Avatar>
+              <Typography className="empty-title" variant="h3">
+                Nenhuma alteração registrada
+              </Typography>
+              <Typography className="empty-description">
+                Novas inclusões, edições e exclusões aparecerão aqui.
+              </Typography>
+            </Box>
+          )
+        ) : activeSection === "novidades" && !selectedPublicListId ? (
           publicListsLoading ? (
             <Box className="state-panel">
               <CircularProgress size={30} />

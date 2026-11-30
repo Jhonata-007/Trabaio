@@ -99,8 +99,10 @@ A documentação interativa fica em <http://127.0.0.1:8000/docs>.
 | `GET` | `/auth/me` | Consultar conta atual |
 | `POST` | `/auth/me/foto` | Enviar ou atualizar foto de perfil |
 | `GET` | `/auth/me/foto` | Visualizar foto de perfil |
+| `GET` | `/auth/usuarios/{id}/foto` | Visualizar foto do autor de um comentário (com login) |
 | `DELETE` | `/auth/me/foto` | Remover foto de perfil |
 | `POST` | `/auth/logout` | Sair |
+| `GET` | `/admin/logs` | Consultar alterações registradas (administrador) |
 | `GET` | `/listas` | Listar listas próprias |
 | `POST` | `/listas` | Criar lista própria (privada por padrão) |
 | `PATCH` | `/listas/{id}` | Editar lista própria e sua visibilidade |
@@ -125,6 +127,11 @@ A documentação interativa fica em <http://127.0.0.1:8000/docs>.
 
 As rotas de pizzarias exigem login; criação, edição e exclusão exigem a conta
 administradora.
+
+A tabela `logs` é criada automaticamente junto com o esquema. Ela registra
+inclusões, edições e exclusões feitas pelo ORM, e o histórico só pode ser
+consultado por administradores. Dados da tabela de contas, senhas, hashes,
+arquivos binários e referências a contas não são incluídos nos registros.
 
 Exemplo de corpo para criar:
 
@@ -159,6 +166,10 @@ da pizzaria.
 Administradores também podem definir promoções por dia no campo opcional
 `promocoes`, com uma entrada `{ "dia": "Ter", "descricao": "..." }` para cada
 dia; elas aparecem nos cartões e nos detalhes da pizzaria.
+O administrador também pode informar `desconto_percentual` (de 0,01% a 100%)
+junto com `preco_medio`. A API calcula `preco_promocional` arredondado para
+centavos; a interface destaca o novo preço com uma estrela vermelha e mostra o
+preço original tachado.
 
 Para enviar a foto do perfil da conta, use multipart no endpoint
 `/auth/me/foto`, com o arquivo no campo `arquivo`. São aceitos JPEG, PNG ou WebP

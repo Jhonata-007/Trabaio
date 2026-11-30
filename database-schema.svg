@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1100" viewBox="0 0 1440 1100" role="img" aria-labelledby="title description">
+  <title id="title">Esquema do banco de dados do Guia de Pizzarias</title>
+  <desc id="description">Diagrama das tabelas e relacionamentos definidos no código. Os campos da tabela de contas estão ocultos.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#778398"/>
+    </marker>
+    <style>
+      .background { fill: #f5f7fb; }
+      .title { fill: #172033; font: 700 30px system-ui, sans-serif; }
+      .subtitle { fill: #596579; font: 15px system-ui, sans-serif; }
+      .card { fill: #fff; stroke: #d7deea; stroke-width: 1.5; rx: 14; }
+      .card-head { fill: #eaf0fb; }
+      .card-head-green { fill: #e7f4ed; }
+      .card-head-amber { fill: #fff3dc; }
+      .card-head-muted { fill: #edf0f4; }
+      .table-name { fill: #172033; font: 700 18px system-ui, sans-serif; }
+      .field { fill: #303b4f; font: 14px ui-monospace, Consolas, monospace; }
+      .key { fill: #4267a8; font-weight: 700; }
+      .note { fill: #7a5361; font: 13px system-ui, sans-serif; }
+      .relation { fill: none; stroke: #778398; stroke-width: 2; marker-end: url(#arrow); }
+      .relation-hidden { fill: none; stroke: #b2764c; stroke-width: 2; stroke-dasharray: 7 6; marker-end: url(#arrow); }
+      .relation-label { fill: #596579; font: 12px system-ui, sans-serif; }
+      .footer { fill: #596579; font: 13px system-ui, sans-serif; }
+    </style>
+  </defs>
+  <rect class="background" width="1440" height="1100"/>
+  <text class="title" x="48" y="52">Banco de dados · Guia de Pizzarias</text>
+  <text class="subtitle" x="48" y="80">Esquema definido pela aplicação · PostgreSQL · campos de contas ocultos</text>
+
+  <!-- Relationships are behind the table cards. -->
+  <path class="relation" d="M400 230 C455 230 475 430 530 430"/>
+  <text class="relation-label" x="423" y="325">pizzaria_id</text>
+  <path class="relation" d="M700 300 L700 380"/>
+  <text class="relation-label" x="710" y="347">lista_id</text>
+  <path class="relation" d="M230 470 L230 610"/>
+  <text class="relation-label" x="240" y="550">pizzaria_id</text>
+  <path class="relation" d="M880 205 C930 205 960 360 1010 360"/>
+  <text class="relation-label" x="914" y="280">lista_id</text>
+  <path class="relation-hidden" d="M1010 155 C965 155 935 155 890 155"/>
+  <text class="relation-label" x="918" y="143">conta_id · oculto</text>
+  <path class="relation-hidden" d="M1170 240 L1170 330"/>
+  <text class="relation-label" x="1180" y="292">conta_id · oculto</text>
+  <path class="relation-hidden" d="M1010 190 C960 430 930 700 890 760"/>
+  <text class="relation-label" x="920" y="570">conta_id · oculto</text>
+  <path class="relation" d="M400 390 C450 520 475 710 530 750"/>
+  <text class="relation-label" x="424" y="560">pizzaria_id</text>
+
+  <g>
+    <rect class="card" x="48" y="105" width="352" height="365"/>
+    <path class="card-head" d="M62 105 H386 Q400 105 400 119 V153 H48 V119 Q48 105 62 105Z"/>
+    <text class="table-name" x="70" y="137">pizzarias</text>
+    <text class="field key" x="70" y="181">id · PK</text>
+    <text class="field" x="70" y="210">nome, bairro, rua, telefone</text>
+    <text class="field" x="70" y="239">horario_funcionamento</text>
+    <text class="field" x="70" y="268">latitude, longitude</text>
+    <text class="field" x="70" y="297">horarios · JSON</text>
+    <text class="field" x="70" y="326">promocoes · JSON</text>
+    <text class="field" x="70" y="355">preco_medio · NUMERIC</text>
+    <text class="field" x="70" y="384">desconto_percentual · NUMERIC</text>
+    <text class="field" x="70" y="413">descricao</text>
+    <text class="note" x="70" y="447">preco_promocional é calculado pela API</text>
+  </g>
+
+  <g>
+    <rect class="card" x="530" y="105" width="350" height="195"/>
+    <path class="card-head-green" d="M544 105 H866 Q880 105 880 119 V153 H530 V119 Q530 105 544 105Z"/>
+    <text class="table-name" x="552" y="137">listas_usuario</text>
+    <text class="field key" x="552" y="181">id · PK</text>
+    <text class="field" x="552" y="210">conta_id · FK (oculto)</text>
+    <text class="field" x="552" y="239">nome, descricao</text>
+    <text class="field" x="552" y="268">favoritos, publica</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1010" y="105" width="370" height="135"/>
+    <path class="card-head-muted" d="M1024 105 H1366 Q1380 105 1380 119 V153 H1010 V119 Q1010 105 1024 105Z"/>
+    <text class="table-name" x="1032" y="137">contas · acesso restrito</text>
+    <text class="note" x="1032" y="185">Campos omitidos por privacidade</text>
+    <text class="note" x="1032" y="210">Sem dados de contas ou senhas no diagrama</text>
+  </g>
+
+  <g>
+    <rect class="card" x="530" y="380" width="350" height="170"/>
+    <path class="card-head" d="M544 380 H866 Q880 380 880 394 V428 H530 V394 Q530 380 544 380Z"/>
+    <text class="table-name" x="552" y="412">itens_lista</text>
+    <text class="field key" x="552" y="456">lista_id · PK, FK</text>
+    <text class="field key" x="552" y="485">pizzaria_id · PK, FK</text>
+    <text class="note" x="552" y="522">Tabela de associação listas ↔ pizzarias</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1010" y="330" width="370" height="180"/>
+    <path class="card-head" d="M1024 330 H1366 Q1380 330 1380 344 V378 H1010 V344 Q1010 330 1024 330Z"/>
+    <text class="table-name" x="1032" y="362">avaliacoes_lista</text>
+    <text class="field key" x="1032" y="406">id · PK</text>
+    <text class="field" x="1032" y="435">lista_id · FK</text>
+    <text class="field" x="1032" y="464">conta_id · FK (oculto)</text>
+    <text class="field" x="1032" y="493">nota · 1 a 5</text>
+  </g>
+
+  <g>
+    <rect class="card" x="48" y="610" width="352" height="220"/>
+    <path class="card-head" d="M62 610 H386 Q400 610 400 624 V658 H48 V624 Q48 610 62 610Z"/>
+    <text class="table-name" x="70" y="642">imagens_pizzaria</text>
+    <text class="field key" x="70" y="686">id · PK</text>
+    <text class="field" x="70" y="715">pizzaria_id · FK</text>
+    <text class="field" x="70" y="744">nome_arquivo, tipo_conteudo</text>
+    <text class="field" x="70" y="773">conteudo · binário</text>
+    <text class="field" x="70" y="802">foto_perfil</text>
+  </g>
+
+  <g>
+    <rect class="card" x="530" y="650" width="360" height="300"/>
+    <path class="card-head-amber" d="M544 650 H876 Q890 650 890 664 V698 H530 V664 Q530 650 544 650Z"/>
+    <text class="table-name" x="552" y="682">comentarios_pizzaria</text>
+    <text class="field key" x="552" y="726">id · PK</text>
+    <text class="field" x="552" y="755">pizzaria_id · FK</text>
+    <text class="field" x="552" y="784">conta_id · FK (oculto)</text>
+    <text class="field" x="552" y="813">conteudo, nota, publico</text>
+    <text class="field" x="552" y="842">criado_em, removido_em</text>
+    <text class="field" x="552" y="871">motivo_remocao</text>
+    <text class="note" x="552" y="919">removido_por_admin_id · referência oculta</text>
+  </g>
+
+  <g>
+    <rect class="card" x="1010" y="650" width="370" height="220"/>
+    <path class="card-head-green" d="M1024 650 H1366 Q1380 650 1380 664 V698 H1010 V664 Q1010 650 1024 650Z"/>
+    <text class="table-name" x="1032" y="682">logs</text>
+    <text class="field key" x="1032" y="726">id · PK</text>
+    <text class="field" x="1032" y="755">entidade, acao</text>
+    <text class="field" x="1032" y="784">registro_id</text>
+    <text class="field" x="1032" y="813">alteracoes · JSON</text>
+    <text class="field" x="1032" y="842">criado_em</text>
+    <text class="note" x="1032" y="905">Consulta restrita a administradores</text>
+  </g>
+
+  <line x1="48" y1="1000" x2="1380" y2="1000" stroke="#d7deea"/>
+  <text class="footer" x="48" y="1032">PK = chave primária · FK = chave estrangeira · linhas tracejadas apontam para referências protegidas da tabela contas</text>
+  <text class="footer" x="48" y="1058">O diagrama representa o esquema no código; o PostgreSQL local não estava acessível para confirmar o estado atual do banco.</text>
+</svg>

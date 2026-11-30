@@ -4,8 +4,8 @@ import secrets
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from decimal import Decimal
-from typing import Annotated
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Annotated, Any
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
@@ -25,6 +25,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    event,
     func,
     inspect,
     select,
@@ -73,6 +74,9 @@ class Pizzaria(Base):
     preco_medio: Mapped[Decimal | None] = mapped_column(
         Numeric(10, 2), nullable=True
     )
+    desconto_percentual: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2), nullable=True
+    )
     descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
     arquivos_imagem: Mapped[list["ImagemPizzaria"]] = relationship(
         back_populates="pizzaria", cascade="all, delete-orphan"
@@ -94,6 +98,15 @@ class Pizzaria(Base):
     @property
     def promocoes(self) -> list[dict[str, str]]:
         return self.promocoes_json or []
+
+    @property
+    def preco_promocional(self) -> Decimal | None:
+        if self.preco_medio is None or self.desconto_percentual is None:
+            return None
+        valor = self.preco_medio * (
+            Decimal("1") - self.desconto_percentual / Decimal("100")
+        )
+        return valor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
     def media_nota(self) -> float | None:
@@ -241,6 +254,19 @@ class ComentarioPizzaria(Base):
     pizzaria: Mapped[Pizzaria] = relationship(back_populates="comentarios")
 
 
+class RegistroAlteracao(Base):
+    __tablename__ = "logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entidade: Mapped[str] = mapped_column(String(100), nullable=False)
+    acao: Mapped[str] = mapped_column(String(20), nullable=False)
+    registro_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    alteracoes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Credenciais(BaseModel):
     nome: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9]+$")
     senha: str = Field(min_length=6, max_length=128)
@@ -250,6 +276,17 @@ class ContaResposta(BaseModel):
     nome: str
     papel: str
     foto_perfil_url: str | None = None
+
+
+class RegistroAlteracaoResposta(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entidade: str
+    acao: str
+    registro_id: str | None
+    alteracoes: dict[str, Any]
+    criado_em: datetime
 
 
 class Coordenada(BaseModel):
@@ -312,10 +349,19 @@ class PizzariaCampos(BaseModel):
         max_digits=10,
         decimal_places=2,
     )
+    desconto_percentual: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        le=Decimal("100"),
+        max_digits=5,
+        decimal_places=2,
+    )
     coordenada: Coordenada | None = None
 
     @model_validator(mode="after")
     def validar_dias_sem_repetir(self):
+        if self.desconto_percentual is not None and self.preco_medio is None:
+            raise ValueError("Informe o preço médio para aplicar o desconto")
         dias = [horario.dia for horario in self.horarios]
         if len(set(dias)) != len(dias):
             raise ValueError("Cada dia da semana pode aparecer apenas uma vez")
@@ -344,6 +390,13 @@ class PizzariaAtualizacao(BaseModel):
         max_digits=10,
         decimal_places=2,
     )
+    desconto_percentual: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0"),
+        le=Decimal("100"),
+        max_digits=5,
+        decimal_places=2,
+    )
     coordenada: Coordenada | None = None
 
     @model_validator(mode="after")
@@ -365,6 +418,7 @@ class PizzariaResposta(PizzariaCampos):
     horarios: list[HorarioDia] = Field(default_factory=list)
     id: int
     horario_funcionamento: str
+    preco_promocional: Decimal | None = None
     imagens: list[ImagemResposta]
     foto_perfil: ImagemResposta | None
     media_nota: float | None
@@ -398,6 +452,7 @@ class ComentarioAtualizacao(BaseModel):
 class ComentarioResposta(BaseModel):
     id: int
     autor: str
+    autor_foto_url: str | None = None
     conteudo: str
     nota: int | None
     publico: bool
@@ -516,6 +571,94 @@ def exigir_administrador(conta: ContaAtual) -> Conta:
 Administrador = Annotated[Conta, Depends(exigir_administrador)]
 
 
+_CAMPOS_EXCLUIDOS_DO_LOG = (
+    "conta",
+    "admin_id",
+    "senha",
+    "password",
+    "hash",
+    "token",
+)
+
+
+def _valor_de_log(valor: Any) -> Any:
+    if isinstance(valor, (datetime, Decimal)):
+        return valor.isoformat() if isinstance(valor, datetime) else str(valor)
+    if isinstance(valor, bytes):
+        return None
+    if isinstance(valor, dict):
+        return {str(chave): _valor_de_log(item) for chave, item in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return [_valor_de_log(item) for item in valor]
+    return valor
+
+
+def _campos_de_log(objeto: Base, acao: str) -> dict[str, Any]:
+    inspecao = inspect(objeto)
+    campos: dict[str, Any] = {}
+    for atributo in inspecao.mapper.column_attrs:
+        nome = atributo.key
+        if any(termo in nome.lower() for termo in _CAMPOS_EXCLUIDOS_DO_LOG):
+            continue
+        if isinstance(getattr(objeto, nome, None), bytes):
+            continue
+        historico = inspecao.attrs[nome].history
+        if acao == "alterado":
+            if not historico.has_changes():
+                continue
+            antes = historico.deleted[0] if historico.deleted else None
+            depois = historico.added[0] if historico.added else getattr(objeto, nome)
+            campos[nome] = {
+                "antes": _valor_de_log(antes),
+                "depois": _valor_de_log(depois),
+            }
+        else:
+            valor = _valor_de_log(getattr(objeto, nome, None))
+            if valor is not None:
+                campos[nome] = valor
+    return campos
+
+
+@event.listens_for(Session, "before_flush")
+def preparar_logs_de_alteracao(
+    session: Session, _: Any, __: Any
+) -> None:
+    if session.info.get("suppress_audit"):
+        return
+    pendentes = session.info.setdefault("pending_audit_logs", [])
+    for objeto in session.new:
+        if isinstance(objeto, (Conta, RegistroAlteracao)):
+            continue
+        pendentes.append((objeto, "adicionado", _campos_de_log(objeto, "adicionado")))
+    for objeto in session.dirty:
+        if isinstance(objeto, (Conta, RegistroAlteracao)) or not session.is_modified(
+            objeto, include_collections=False
+        ):
+            continue
+        campos = _campos_de_log(objeto, "alterado")
+        if campos:
+            pendentes.append((objeto, "alterado", campos))
+    for objeto in session.deleted:
+        if isinstance(objeto, (Conta, RegistroAlteracao)):
+            continue
+        pendentes.append((objeto, "excluido", _campos_de_log(objeto, "excluido")))
+
+
+@event.listens_for(Session, "after_flush_postexec")
+def gravar_logs_de_alteracao(session: Session, _: Any) -> None:
+    pendentes = session.info.pop("pending_audit_logs", [])
+    for objeto, acao, campos in pendentes:
+        identidade = inspect(objeto).identity
+        session.add(
+            RegistroAlteracao(
+                entidade=type(objeto).__tablename__,
+                acao=acao,
+                registro_id=":".join(map(str, identidade)) if identidade else None,
+                alteracoes=campos,
+            )
+        )
+
+
 def garantir_lista_favoritos(session: Session, conta_id: int) -> ListaUsuario:
     lista = session.scalar(
         select(ListaUsuario).where(
@@ -547,6 +690,10 @@ async def lifespan(_: FastAPI):
         if "preco_medio" not in colunas:
             connection.execute(
                 text("ALTER TABLE pizzarias ADD COLUMN preco_medio NUMERIC(10, 2)")
+            )
+        if "desconto_percentual" not in colunas:
+            connection.execute(
+                text("ALTER TABLE pizzarias ADD COLUMN desconto_percentual NUMERIC(5, 2)")
             )
         if "promocoes" not in colunas:
             connection.execute(text("ALTER TABLE pizzarias ADD COLUMN promocoes JSON"))
@@ -656,6 +803,14 @@ app.add_middleware(
 )
 
 
+@app.get("/admin/logs", response_model=list[RegistroAlteracaoResposta])
+def listar_logs(session: SessaoBanco, _: Administrador):
+    return session.scalars(
+        select(RegistroAlteracao)
+        .order_by(RegistroAlteracao.criado_em.desc(), RegistroAlteracao.id.desc())
+    ).all()
+
+
 @app.post(
     "/auth/register",
     response_model=ContaResposta,
@@ -755,6 +910,20 @@ async def atualizar_foto_perfil(
 @app.get("/auth/me/foto")
 def obter_foto_perfil(conta: ContaAtual):
     if not conta.foto_perfil_conteudo or not conta.foto_perfil_tipo:
+        raise HTTPException(status_code=404, detail="Foto de perfil não encontrada")
+    return Response(
+        content=conta.foto_perfil_conteudo,
+        media_type=conta.foto_perfil_tipo,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@app.get("/auth/usuarios/{conta_id}/foto")
+def obter_foto_publica_usuario(
+    conta_id: int, _: ContaAtual, session: SessaoBanco
+):
+    conta = session.get(Conta, conta_id)
+    if conta is None or not conta.foto_perfil_conteudo or not conta.foto_perfil_tipo:
         raise HTTPException(status_code=404, detail="Foto de perfil não encontrada")
     return Response(
         content=conta.foto_perfil_conteudo,
@@ -1114,6 +1283,11 @@ def atualizar_pizzaria(
     if "coordenada" in dados.model_fields_set:
         pizzaria.latitude = coordenada.latitude if coordenada is not None else None
         pizzaria.longitude = coordenada.longitude if coordenada is not None else None
+    if pizzaria.desconto_percentual is not None and pizzaria.preco_medio is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Informe o preço médio para aplicar o desconto",
+        )
     session.commit()
     session.refresh(pizzaria)
     return pizzaria
@@ -1277,6 +1451,11 @@ def listar_comentarios(
         ComentarioResposta(
             id=comentario.id,
             autor=comentario.conta.nome,
+            autor_foto_url=(
+                f"/auth/usuarios/{comentario.conta.id}/foto"
+                if comentario.conta.foto_perfil_conteudo
+                else None
+            ),
             conteudo=comentario.conteudo,
             publico=comentario.publico,
             meu=comentario.conta_id == conta.id,
@@ -1332,6 +1511,11 @@ def criar_comentario(
     return ComentarioResposta(
         id=comentario.id,
         autor=conta.nome,
+        autor_foto_url=(
+            f"/auth/usuarios/{conta.id}/foto"
+            if conta.foto_perfil_conteudo
+            else None
+        ),
         conteudo=comentario.conteudo,
         publico=comentario.publico,
         meu=True,
@@ -1392,6 +1576,11 @@ def atualizar_comentario(
     return ComentarioResposta(
         id=comentario.id,
         autor=conta.nome,
+        autor_foto_url=(
+            f"/auth/usuarios/{conta.id}/foto"
+            if conta.foto_perfil_conteudo
+            else None
+        ),
         conteudo=comentario.conteudo,
         publico=comentario.publico,
         meu=True,
@@ -1463,6 +1652,11 @@ def moderar_comentario_publico(
     return ComentarioResposta(
         id=comentario.id,
         autor=comentario.conta.nome,
+        autor_foto_url=(
+            f"/auth/usuarios/{comentario.conta.id}/foto"
+            if comentario.conta.foto_perfil_conteudo
+            else None
+        ),
         conteudo=comentario.conteudo,
         publico=True,
         meu=comentario.conta_id == admin.id,

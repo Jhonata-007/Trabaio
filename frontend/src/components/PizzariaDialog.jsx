@@ -30,9 +30,17 @@ const emptyForm = {
   longitude: "",
   descricao: "",
   preco_medio: "",
+  desconto_percentual: "",
   horarios: [],
   promocoes: [],
 };
+
+function formatPrice(price) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(price);
+}
 
 export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
   const [form, setForm] = useState(emptyForm);
@@ -71,6 +79,7 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
             longitude: pizzaria.coordenada?.longitude ?? "",
             descricao: pizzaria.descricao ?? "",
             preco_medio: pizzaria.preco_medio ?? "",
+            desconto_percentual: pizzaria.desconto_percentual ?? "",
             horarios: pizzaria.horarios ?? [],
             promocoes: pizzaria.promocoes ?? [],
           }
@@ -166,6 +175,19 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
       setError("O preço médio deve ser maior que zero.");
       return;
     }
+    const desconto =
+      form.desconto_percentual === "" ? null : Number(form.desconto_percentual);
+    if (
+      desconto !== null &&
+      (!Number.isFinite(desconto) || desconto <= 0 || desconto > 100)
+    ) {
+      setError("O desconto deve ser maior que 0% e no máximo 100%.");
+      return;
+    }
+    if (desconto !== null && preco === null) {
+      setError("Informe o preço médio para aplicar um desconto.");
+      return;
+    }
 
     onSave(
       {
@@ -182,6 +204,7 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
           .map((item) => ({ ...item, descricao: item.descricao.trim() })),
         descricao: form.descricao.trim() || null,
         preco_medio: preco === null ? null : form.preco_medio,
+        desconto_percentual: desconto,
         coordenada,
       },
       profileFile,
@@ -196,6 +219,18 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
   );
   const imageSlots = Math.max(0, 8 - existingImages.length - files.length);
   const currentProfile = removeProfileImage ? null : pizzaria?.foto_perfil;
+  const precoPromocional =
+    form.preco_medio !== "" &&
+    form.desconto_percentual !== "" &&
+    Number(form.preco_medio) > 0 &&
+    Number(form.desconto_percentual) > 0 &&
+    Number(form.desconto_percentual) <= 100
+      ? Math.round(
+          Number(form.preco_medio) *
+            (1 - Number(form.desconto_percentual) / 100) *
+            100,
+        ) / 100
+      : null;
 
   return (
     <Dialog
@@ -375,6 +410,21 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
                 inputProps={{ step: "0.01", min: "0.01", max: "100000" }}
                 sx={{ mt: 1.5 }}
               />
+              <TextField
+                name="desconto_percentual"
+                label="Desconto promocional (%)"
+                type="number"
+                value={form.desconto_percentual}
+                onChange={updateField}
+                inputProps={{ step: "0.01", min: "0.01", max: "100" }}
+                helperText="Opcional. O preço promocional será calculado automaticamente."
+                sx={{ mt: 1.5 }}
+              />
+              {precoPromocional !== null && (
+                <Typography color="error" sx={{ mt: 1 }}>
+                  Preço com desconto: {formatPrice(precoPromocional)}
+                </Typography>
+              )}
               <TextField
                 name="descricao"
                 label="Descrição"
