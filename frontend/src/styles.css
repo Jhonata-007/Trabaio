@@ -102,6 +102,31 @@ input {
   font-size: 11px !important;
 }
 
+.pizzeria-promotions,
+.details-promotions {
+  padding: 11px 12px;
+  border: 1px solid #f0dfc8;
+  border-radius: 11px;
+  background: #fffaf1;
+}
+
+.promotion-heading {
+  color: #a64a31;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+}
+
+.promotion-line {
+  margin: 5px 0 0 28px !important;
+  color: #625e56;
+  font-size: 11px !important;
+  line-height: 1.5 !important;
+}
+
+.details-promotions {
+  margin-top: 15px;
+}
+
 .section-navigation {
   display: flex;
   align-items: center;
@@ -1169,6 +1194,19 @@ input {
   max-height: 300px;
   overflow-y: auto;
   margin-top: 16px;
+}
+
+.comment-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.comment-group-title {
+  color: #625e56;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.3px !important;
 }
 
 .comments-loading {

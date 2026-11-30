@@ -23,6 +23,8 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import GavelOutlinedIcon from "@mui/icons-material/GavelOutlined";
+import MapOutlinedIcon from "@mui/icons-material/MapOutlined";
+import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 import { request } from "../api.js";
 
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
@@ -81,6 +83,12 @@ export function PizzariaDetailsDialog({
     setModerationError("");
     if (open && canComment) loadComments();
   }, [open, pizzaria?.id, canComment]);
+
+  useEffect(() => {
+    if (!editingId) {
+      setIsPublic(!comments.some((item) => item.publico && item.meu));
+    }
+  }, [comments, editingId]);
 
   async function submitComment(event) {
     event.preventDefault();
@@ -166,6 +174,86 @@ export function PizzariaDetailsDialog({
   const hours = [...(pizzaria?.horarios ?? [])].sort(
     (a, b) => WEEK.indexOf(a.dia) - WEEK.indexOf(b.dia),
   );
+  const publicComments = comments.filter((item) => item.publico);
+  const privateComments = comments.filter((item) => !item.publico);
+  const hasOwnPublicComment = publicComments.some((item) => item.meu);
+  const canChangeCommentVisibility =
+    !hasOwnPublicComment ||
+    (editingId != null && publicComments.some((item) => item.id === editingId));
+
+  function renderComment(item) {
+    return (
+      <Paper className="comment-card" key={item.id} elevation={0}>
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="flex-start"
+          spacing={1}
+        >
+          <Box>
+            <Typography className="comment-author">{item.autor}</Typography>
+            <Typography className="comment-visibility">
+              {item.publico ? "Público" : "Privado · só você"}
+            </Typography>
+          </Box>
+          {item.meu &&
+            !item.removido &&
+            !(isAdmin && item.publico) && (
+              <Stack direction="row" spacing={0}>
+                <IconButton
+                  aria-label="Editar comentário"
+                  size="small"
+                  onClick={() => startEditing(item)}
+                  disabled={saving}
+                >
+                  <EditOutlinedIcon fontSize="small" />
+                </IconButton>
+                <IconButton
+                  aria-label="Excluir comentário"
+                  size="small"
+                  onClick={() => deleteComment(item)}
+                  disabled={saving}
+                >
+                  <DeleteOutlineRoundedIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+            )}
+          {isAdmin && item.publico && !item.removido && (
+            <IconButton
+              aria-label="Remover comentário público"
+              size="small"
+              color="error"
+              onClick={() => {
+                setModerating(item);
+                setModerationReason("");
+                setModerationError("");
+              }}
+              disabled={saving}
+            >
+              <GavelOutlinedIcon fontSize="small" />
+            </IconButton>
+          )}
+        </Stack>
+        <Typography className="comment-content">{item.conteudo}</Typography>
+        {item.nota != null && (
+          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.75 }}>
+            <Rating value={item.nota} readOnly size="small" />
+            <Typography className="pizzeria-rating-caption">{item.nota}/5</Typography>
+          </Stack>
+        )}
+        {item.removido && (
+          <Alert severity="warning" className="moderated-comment">
+            Comentário removido pela administração.
+            {item.motivo_remocao && (
+              <Typography component="span" sx={{ display: "block", mt: 0.5 }}>
+                Motivo: {item.motivo_remocao}
+              </Typography>
+            )}
+          </Alert>
+        )}
+      </Paper>
+    );
+  }
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
@@ -242,6 +330,21 @@ export function PizzariaDetailsDialog({
                       {pizzaria.descricao}
                     </Typography>
                   )}
+                  {pizzaria.promocoes?.length > 0 && (
+                    <Box className="details-promotions">
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <LocalOfferOutlinedIcon color="primary" fontSize="small" />
+                        <Typography className="coordinate-title">Promoções</Typography>
+                      </Stack>
+                      <Stack spacing={0.75} sx={{ mt: 1 }}>
+                        {pizzaria.promocoes.map((promotion) => (
+                          <Typography className="detail-text" key={promotion.dia}>
+                            <strong>{promotion.dia}:</strong> {promotion.descricao}
+                          </Typography>
+                        ))}
+                      </Stack>
+                    </Box>
+                  )}
                   <Typography className="coordinate-title" sx={{ mt: 2, mb: 1 }}>
                     Horários
                   </Typography>
@@ -267,10 +370,25 @@ export function PizzariaDetailsDialog({
                     </Typography>
                   )}
                   {pizzaria.coordenada && (
-                    <Typography className="coordinate-hint">
-                      Localização: {pizzaria.coordenada.latitude},{" "}
-                      {pizzaria.coordenada.longitude}
-                    </Typography>
+                    <Stack spacing={0.75} alignItems="flex-start" sx={{ mt: 1.5 }}>
+                      <Typography className="coordinate-hint">
+                        Localização: {pizzaria.coordenada.latitude},{" "}
+                        {pizzaria.coordenada.longitude}
+                      </Typography>
+                      <Button
+                        component="a"
+                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                          `${pizzaria.coordenada.latitude},${pizzaria.coordenada.longitude}`,
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        size="small"
+                        variant="outlined"
+                        startIcon={<MapOutlinedIcon />}
+                      >
+                        Abrir no Google Maps
+                      </Button>
+                    </Stack>
                   )}
                 </Paper>
               </Box>
@@ -281,7 +399,7 @@ export function PizzariaDetailsDialog({
                   Comentários e notas
                 </Typography>
                 <Typography className="coordinate-hint">
-                  A nota é opcional. Apenas notas em comentários públicos entram na média.
+                  Você pode publicar um comentário público por pizzaria. Notas são opcionais e só podem ser dadas em comentários públicos.
                 </Typography>
                 {error && (
                   <Alert severity="error" sx={{ mt: 1.5 }}>
@@ -306,10 +424,10 @@ export function PizzariaDetailsDialog({
                       value={nota}
                       onChange={(_, value) => setNota(value)}
                       precision={1}
-                      disabled={saving}
+                      disabled={saving || !isPublic}
                       getLabelText={(value) => `${value} ${value === 1 ? "estrela" : "estrelas"}`}
                     />
-                    {nota != null && (
+                    {nota != null && isPublic && (
                       <Button
                         size="small"
                         color="inherit"
@@ -324,7 +442,12 @@ export function PizzariaDetailsDialog({
                     control={
                       <Checkbox
                         checked={isPublic}
-                        onChange={(event) => setIsPublic(event.target.checked)}
+                        disabled={!canChangeCommentVisibility}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setIsPublic(checked);
+                          if (!checked) setNota(null);
+                        }}
                         size="small"
                       />
                     }
@@ -336,6 +459,11 @@ export function PizzariaDetailsDialog({
                       </Typography>
                     }
                   />
+                  {!isPublic && (
+                    <Typography className="coordinate-hint">
+                      Comentários privados não recebem nota nem alteram a média.
+                    </Typography>
+                  )}
                   <Stack direction="row" spacing={1} justifyContent="flex-end">
                     {editingId && (
                       <Button
@@ -362,89 +490,31 @@ export function PizzariaDetailsDialog({
                     <Box className="comments-loading">
                       <CircularProgress size={22} />
                     </Box>
-                  ) : comments.length === 0 ? (
-                    <Typography className="comments-empty">
-                      Ainda não há comentários visíveis. Seja a primeira pessoa
-                      a compartilhar uma dica!
-                    </Typography>
                   ) : (
-                    comments.map((item) => (
-                      <Paper className="comment-card" key={item.id} elevation={0}>
-                        <Stack
-                          direction="row"
-                          justifyContent="space-between"
-                          alignItems="flex-start"
-                          spacing={1}
-                        >
-                          <Box>
-                            <Typography className="comment-author">
-                              {item.autor}
-                            </Typography>
-                            <Typography className="comment-visibility">
-                              {item.publico ? "Público" : "Privado · só você"}
-                            </Typography>
-                          </Box>
-                          {item.meu &&
-                            !item.removido &&
-                            !(isAdmin && item.publico) && (
-                            <Stack direction="row" spacing={0}>
-                              <IconButton
-                                aria-label="Editar comentário"
-                                size="small"
-                                onClick={() => startEditing(item)}
-                                disabled={saving}
-                              >
-                                <EditOutlinedIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
-                                aria-label="Excluir comentário"
-                                size="small"
-                                onClick={() => deleteComment(item)}
-                                disabled={saving}
-                              >
-                                <DeleteOutlineRoundedIcon fontSize="small" />
-                              </IconButton>
-                            </Stack>
-                          )}
-                          {isAdmin && item.publico && !item.removido && (
-                            <IconButton
-                              aria-label="Remover comentário público"
-                              size="small"
-                              color="error"
-                              onClick={() => {
-                                setModerating(item);
-                                setModerationReason("");
-                                setModerationError("");
-                              }}
-                              disabled={saving}
-                            >
-                              <GavelOutlinedIcon fontSize="small" />
-                            </IconButton>
-                          )}
-                        </Stack>
-                        <Typography className="comment-content">
-                          {item.conteudo}
+                    <>
+                      <Box className="comment-group">
+                        <Typography className="comment-group-title">
+                          Comentários públicos ({publicComments.length})
                         </Typography>
-                        {item.nota != null && (
-                          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.75 }}>
-                            <Rating value={item.nota} readOnly size="small" />
-                            <Typography className="pizzeria-rating-caption">
-                              {item.nota}/5
+                        {publicComments.length
+                          ? publicComments.map(renderComment)
+                          : (
+                            <Typography className="comments-empty">
+                              {hasOwnPublicComment
+                                ? "Você já publicou seu comentário nesta pizzaria."
+                                : "Ainda não há comentários públicos."}
                             </Typography>
-                          </Stack>
-                        )}
-                        {item.removido && (
-                          <Alert severity="warning" className="moderated-comment">
-                            Comentário removido pela administração.
-                            {item.motivo_remocao && (
-                              <Typography component="span" sx={{ display: "block", mt: 0.5 }}>
-                                Motivo: {item.motivo_remocao}
-                              </Typography>
-                            )}
-                          </Alert>
-                        )}
-                      </Paper>
-                    ))
+                          )}
+                      </Box>
+                      <Box className="comment-group">
+                        <Typography className="comment-group-title">
+                          Meus comentários privados ({privateComments.length})
+                        </Typography>
+                        {privateComments.length
+                          ? privateComments.map(renderComment)
+                          : <Typography className="comments-empty">Você ainda não escreveu comentários privados.</Typography>}
+                      </Box>
+                    </>
                   )}
                 </Box>
                 </Box>

@@ -38,6 +38,7 @@ import LocalPizzaRoundedIcon from "@mui/icons-material/LocalPizzaRounded";
 import PlaylistAddRoundedIcon from "@mui/icons-material/PlaylistAddRounded";
 import ListAltRoundedIcon from "@mui/icons-material/ListAltRounded";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
+import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import { request } from "./api.js";
@@ -231,6 +232,19 @@ function PizzariaCard({
                 : pizzaria.horario_funcionamento}
             </Typography>
           </Stack>
+          {pizzaria.promocoes?.length > 0 && (
+            <Box className="pizzeria-promotions">
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                <LocalOfferOutlinedIcon className="detail-icon" />
+                <Typography className="promotion-heading">Promoções</Typography>
+              </Stack>
+              {pizzaria.promocoes.map((promotion) => (
+                <Typography className="promotion-line" key={promotion.dia}>
+                  <strong>{promotion.dia}:</strong> {promotion.descricao}
+                </Typography>
+              ))}
+            </Box>
+          )}
           {pizzaria.preco_medio != null && (
             <Typography className="card-price">
               {formatPrice(pizzaria.preco_medio)} <span>por pessoa</span>
@@ -261,15 +275,17 @@ function PizzariaCard({
 function ListaDialog({ open, lista, busy, onClose, onSave }) {
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
+  const [publica, setPublica] = useState(false);
 
   useEffect(() => {
     setNome(lista?.nome ?? "");
     setDescricao(lista?.descricao ?? "");
+    setPublica(lista?.publica ?? false);
   }, [lista, open]);
 
   function submit(event) {
     event.preventDefault();
-    onSave({ nome: nome.trim(), descricao: descricao.trim() || null });
+    onSave({ nome: nome.trim(), descricao: descricao.trim() || null, publica });
   }
 
   return (
@@ -293,6 +309,23 @@ function ListaDialog({ open, lista, busy, onClose, onSave }) {
               multiline
               minRows={2}
               inputProps={{ maxLength: 500 }}
+            />
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={publica}
+                  onChange={(event) => setPublica(event.target.checked)}
+                  disabled={busy}
+                />
+              }
+              label={
+                <Stack>
+                  <Typography className="detail-text">Lista pública</Typography>
+                  <Typography className="coordinate-hint">
+                    Aparecerá no hall de novidades e poderá ser avaliada.
+                  </Typography>
+                </Stack>
+              }
             />
           </Stack>
         </DialogContent>
@@ -352,7 +385,16 @@ function ListaPickerDialog({ pizzaria, listas, busy, onToggle, onClose }) {
   );
 }
 
-function ListaCard({ lista, onOpen, onEdit, onDelete }) {
+function ListaCard({
+  lista,
+  onOpen,
+  onEdit,
+  onDelete,
+  readOnly = false,
+  canRate = false,
+  onRate,
+  ratingBusy = false,
+}) {
   return (
     <Card className="user-list-card" elevation={0}>
       <CardContent>
@@ -363,10 +405,19 @@ function ListaCard({ lista, onOpen, onEdit, onDelete }) {
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography className="pizzeria-name" variant="h3">{lista.nome}</Typography>
             <Typography className="coordinate-hint">
+              {readOnly ? `Por ${lista.autor} · ` : ""}
               {lista.pizzarias.length} {lista.pizzarias.length === 1 ? "pizzaria" : "pizzarias"}
             </Typography>
+            {!readOnly && !lista.favoritos && (
+              <Chip
+                label={lista.publica ? "Pública" : "Privada"}
+                size="small"
+                variant="outlined"
+                sx={{ mt: 0.75, height: 23, fontSize: 10 }}
+              />
+            )}
           </Box>
-          {!lista.favoritos && (
+          {!readOnly && !lista.favoritos && (
             <Stack direction="row">
               <IconButton aria-label={`Editar lista ${lista.nome}`} size="small" onClick={() => onEdit(lista)}>
                 <EditOutlinedIcon fontSize="small" />
@@ -379,6 +430,35 @@ function ListaCard({ lista, onOpen, onEdit, onDelete }) {
         </Stack>
         {lista.descricao && (
           <Typography className="list-description">{lista.descricao}</Typography>
+        )}
+        {readOnly && (
+          <Stack spacing={0.5} sx={{ mt: 1.5 }}>
+            <Stack direction="row" spacing={0.75} alignItems="center">
+              <Rating
+                value={lista.media_nota ?? 0}
+                precision={0.1}
+                readOnly
+                size="small"
+              />
+              <Typography className="pizzeria-rating-caption">
+                {lista.media_nota == null
+                  ? "Sem avaliações"
+                  : `${Number(lista.media_nota).toFixed(1)} (${lista.total_notas})`}
+              </Typography>
+            </Stack>
+            {canRate && (
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                <Typography className="coordinate-hint">Sua nota</Typography>
+                <Rating
+                  value={lista.minha_nota}
+                  precision={1}
+                  disabled={ratingBusy}
+                  onChange={(_, nota) => nota && onRate(lista, nota)}
+                  getLabelText={(nota) => `${nota} ${nota === 1 ? "estrela" : "estrelas"}`}
+                />
+              </Stack>
+            )}
+          </Stack>
         )}
         <Button
           className="details-button"
@@ -399,8 +479,10 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [pizzarias, setPizzarias] = useState([]);
   const [listas, setListas] = useState([]);
+  const [publicLists, setPublicLists] = useState([]);
   const [loading, setLoading] = useState(true);
   const [listasLoading, setListasLoading] = useState(true);
+  const [publicListsLoading, setPublicListsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -408,6 +490,7 @@ export default function App() {
   const [openAtTime, setOpenAtTime] = useState("");
   const [activeSection, setActiveSection] = useState("pizzarias");
   const [selectedListId, setSelectedListId] = useState(null);
+  const [selectedPublicListId, setSelectedPublicListId] = useState(null);
   const [listDialogOpen, setListDialogOpen] = useState(false);
   const [editingList, setEditingList] = useState(null);
   const [listPickerPizzeria, setListPickerPizzeria] = useState(null);
@@ -419,6 +502,7 @@ export default function App() {
   const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [listBusy, setListBusy] = useState(false);
+  const [ratingListId, setRatingListId] = useState(null);
   const [notice, setNotice] = useState({ message: "", severity: "success" });
 
   const checkSession = useCallback(async () => {
@@ -474,9 +558,21 @@ export default function App() {
     }
   }, []);
 
+  const loadPublicLists = useCallback(async () => {
+    setPublicListsLoading(true);
+    try {
+      setPublicLists(await request("/api/listas/publicas"));
+    } catch (error) {
+      showNotice(error.message, "error");
+    } finally {
+      setPublicListsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (account) {
       loadPizzarias();
+      loadPublicLists();
       if (account.papel === "visitante") {
         setListas([]);
         setListasLoading(false);
@@ -487,18 +583,27 @@ export default function App() {
       setPizzarias([]);
       setListas([]);
       setListasLoading(false);
+      setPublicLists([]);
+      setPublicListsLoading(false);
     }
-  }, [account, loadPizzarias, loadListas]);
+  }, [account, loadPizzarias, loadListas, loadPublicLists]);
 
   function showNotice(message, severity = "success") {
     setNotice({ message, severity });
   }
 
   const favoriteList = listas.find((lista) => lista.favoritos);
-  const selectedList = listas.find((lista) => lista.id === selectedListId);
+  const selectedOwnedList = listas.find((lista) => lista.id === selectedListId);
+  const selectedPublicList = publicLists.find(
+    (lista) => lista.id === selectedPublicListId,
+  );
+  const selectedList =
+    activeSection === "novidades" ? selectedPublicList : selectedOwnedList;
   const listedPizzarias = selectedList?.pizzarias ?? [];
   const sourcePizzarias =
-    activeSection === "listas" && selectedList ? listedPizzarias : pizzarias;
+    (activeSection === "listas" || activeSection === "novidades") && selectedList
+      ? listedPizzarias
+      : pizzarias;
   const visiblePizzarias = useMemo(() => {
     const terms = normalizeSearchText(search).split(" ").filter(Boolean);
     return sourcePizzarias.filter((pizzaria) => {
@@ -553,6 +658,7 @@ export default function App() {
     if (!favoriteList) return;
     setActiveSection("listas");
     setSelectedListId(favoriteList.id);
+    setSelectedPublicListId(null);
     setSearch("");
   }
 
@@ -567,6 +673,24 @@ export default function App() {
       await loadListas();
     } catch (error) {
       showNotice(error.message, "error");
+    }
+  }
+
+  async function ratePublicList(lista, nota) {
+    setRatingListId(lista.id);
+    try {
+      const updatedList = await request(`/api/listas/${lista.id}/nota`, {
+        method: "PUT",
+        body: JSON.stringify({ nota }),
+      });
+      setPublicLists((current) =>
+        current.map((item) => item.id === updatedList.id ? updatedList : item),
+      );
+      showNotice("Sua avaliação foi salva.");
+    } catch (error) {
+      showNotice(error.message, "error");
+    } finally {
+      setRatingListId(null);
     }
   }
 
@@ -622,6 +746,7 @@ export default function App() {
       setEditingList(null);
       showNotice(editingList ? "Lista atualizada." : "Lista criada.");
       await loadListas();
+      await loadPublicLists();
     } catch (error) {
       showNotice(error.message, "error");
     } finally {
@@ -741,6 +866,7 @@ export default function App() {
       setDeleting(null);
       setActiveSection("pizzarias");
       setSelectedListId(null);
+      setSelectedPublicListId(null);
       setSearch("");
       setSelectedDays([]);
       setOpenAtTime("");
@@ -767,6 +893,7 @@ export default function App() {
           setAuthError("");
           setActiveSection("pizzarias");
           setSelectedListId(null);
+          setSelectedPublicListId(null);
           setSearch("");
           setSelectedDays([]);
           setOpenAtTime("");
@@ -826,46 +953,69 @@ export default function App() {
       </Box>
 
       <Container maxWidth="lg" className="page-content">
-        {!isVisitor && <Box className="section-navigation">
+        <Box className="section-navigation">
           <Button
             variant={activeSection === "pizzarias" ? "contained" : "text"}
             startIcon={<LocalPizzaRoundedIcon />}
             onClick={() => {
               setActiveSection("pizzarias");
               setSelectedListId(null);
+              setSelectedPublicListId(null);
             }}
           >
             Pizzarias
           </Button>
+          {!isVisitor && (
+            <Button
+              variant={activeSection === "listas" && !selectedListId ? "contained" : "text"}
+              startIcon={<ListAltRoundedIcon />}
+              onClick={() => {
+                setActiveSection("listas");
+                setSelectedListId(null);
+                setSelectedPublicListId(null);
+              }}
+            >
+              Minhas listas
+            </Button>
+          )}
           <Button
-            variant={activeSection === "listas" && !selectedListId ? "contained" : "text"}
-            startIcon={<ListAltRoundedIcon />}
+            variant={activeSection === "novidades" && !selectedPublicListId ? "contained" : "text"}
+            startIcon={<FavoriteRoundedIcon />}
             onClick={() => {
-              setActiveSection("listas");
+              setActiveSection("novidades");
               setSelectedListId(null);
+              setSelectedPublicListId(null);
             }}
           >
-            Listas
+            Novidades
           </Button>
-          <Button
-            className="favorite-shortcut"
-            startIcon={<FavoriteRoundedIcon />}
-            onClick={openFavoriteList}
-          >
-            Favoritos
-          </Button>
-        </Box>}
+          {!isVisitor && (
+            <Button
+              className="favorite-shortcut"
+              startIcon={<FavoriteRoundedIcon />}
+              onClick={openFavoriteList}
+            >
+              Favoritos
+            </Button>
+          )}
+        </Box>
 
         <Box className="list-toolbar">
           <Box>
             <Typography className="section-title" variant="h2">
               {activeSection === "pizzarias"
                 ? "Pizzarias"
-                : selectedList?.nome ?? "Suas listas"}
+                : activeSection === "novidades"
+                  ? selectedList?.nome ?? "Novidades"
+                  : selectedList?.nome ?? "Suas listas"}
             </Typography>
             <Typography className="section-subtitle">
               {activeSection === "pizzarias"
                 ? `${pizzarias.length} ${pizzarias.length === 1 ? "lugar para descobrir" : "lugares para descobrir"}`
+                : activeSection === "novidades"
+                  ? selectedList
+                    ? `${selectedList.pizzarias.length} pizzarias · lista pública de ${selectedList.autor}`
+                    : "Listas públicas compartilhadas pela comunidade"
                 : selectedList
                   ? `${selectedList.pizzarias.length} ${selectedList.pizzarias.length === 1 ? "pizzaria salva" : "pizzarias salvas"}`
                   : "Organize seus lugares favoritos"}
@@ -878,9 +1028,12 @@ export default function App() {
                   <Button
                     color="inherit"
                     startIcon={<ArrowBackRoundedIcon />}
-                    onClick={() => setSelectedListId(null)}
+                    onClick={() => {
+                      if (activeSection === "novidades") setSelectedPublicListId(null);
+                      else setSelectedListId(null);
+                    }}
                   >
-                    Minhas listas
+                    {activeSection === "novidades" ? "Novidades" : "Minhas listas"}
                   </Button>
                 )}
                 <TextField
@@ -918,7 +1071,7 @@ export default function App() {
                 Nova pizzaria
               </Button>
             )}
-            {!isVisitor && activeSection === "listas" && !selectedList && (
+            {!isVisitor && activeSection === "listas" && !selectedOwnedList && (
               <Button
                 variant="contained"
                 startIcon={<AddRoundedIcon />}
@@ -984,7 +1137,40 @@ export default function App() {
           </Box>
         )}
 
-        {activeSection === "listas" && !selectedListId ? (
+        {activeSection === "novidades" && !selectedPublicListId ? (
+          publicListsLoading ? (
+            <Box className="state-panel">
+              <CircularProgress size={30} />
+              <Typography color="text.secondary">Carregando novidades...</Typography>
+            </Box>
+          ) : publicLists.length ? (
+            <Box className="user-list-grid">
+              {publicLists.map((lista) => (
+                <ListaCard
+                  key={lista.id}
+                  lista={lista}
+                  readOnly
+                  canRate={!isVisitor && lista.autor !== account.nome}
+                  ratingBusy={ratingListId === lista.id}
+                  onRate={ratePublicList}
+                  onOpen={(item) => setSelectedPublicListId(item.id)}
+                />
+              ))}
+            </Box>
+          ) : (
+            <Box className="empty-state">
+              <Avatar className="empty-avatar">
+                <ListAltRoundedIcon />
+              </Avatar>
+              <Typography className="empty-title" variant="h3">
+                Ainda não há listas públicas
+              </Typography>
+              <Typography className="empty-description">
+                Listas compartilhadas pela comunidade aparecerão aqui.
+              </Typography>
+            </Box>
+          )
+        ) : activeSection === "listas" && !selectedListId ? (
           listasLoading ? (
             <Box className="state-panel">
               <CircularProgress size={30} />
@@ -996,7 +1182,10 @@ export default function App() {
                 <ListaCard
                   key={lista.id}
                   lista={lista}
-                  onOpen={(item) => setSelectedListId(item.id)}
+                  onOpen={(item) => {
+                    setActiveSection("listas");
+                    setSelectedListId(item.id);
+                  }}
                   onEdit={(item) => {
                     setEditingList(item);
                     setListDialogOpen(true);
@@ -1006,7 +1195,9 @@ export default function App() {
               ))}
             </Box>
           )
-        ) : loading || (activeSection === "listas" && listasLoading) ? (
+        ) : loading ||
+          (activeSection === "listas" && listasLoading) ||
+          (activeSection === "novidades" && publicListsLoading) ? (
           <Box className="state-panel">
             <CircularProgress size={30} />
             <Typography color="text.secondary">Carregando lugares...</Typography>
@@ -1064,7 +1255,11 @@ export default function App() {
                 isFavorite={Boolean(favoriteList?.pizzarias.some((item) => item.id === pizzaria.id))}
                 onFavorite={!isVisitor ? toggleFavorite : undefined}
                 onAddToList={!isVisitor ? setListPickerPizzeria : undefined}
-                onRemoveFromList={selectedList ? removeFromSelectedList : undefined}
+                onRemoveFromList={
+                  activeSection === "listas" && selectedOwnedList
+                    ? removeFromSelectedList
+                    : undefined
+                }
                 onEdit={openEdit}
                 onDelete={setDeleting}
                 onDetails={setDetailsPizzaria}

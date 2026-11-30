@@ -17,6 +17,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
+import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 
 const days = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 
@@ -30,6 +31,7 @@ const emptyForm = {
   descricao: "",
   preco_medio: "",
   horarios: [],
+  promocoes: [],
 };
 
 export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
@@ -70,6 +72,7 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
             descricao: pizzaria.descricao ?? "",
             preco_medio: pizzaria.preco_medio ?? "",
             horarios: pizzaria.horarios ?? [],
+            promocoes: pizzaria.promocoes ?? [],
           }
         : emptyForm,
     );
@@ -96,6 +99,27 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
       ...current,
       horarios: current.horarios.map((item) =>
         item.dia === day ? { ...item, [field]: value } : item,
+      ),
+    }));
+  }
+
+  function togglePromotionDay(day) {
+    setForm((current) => {
+      const selected = current.promocoes.some((item) => item.dia === day);
+      return {
+        ...current,
+        promocoes: selected
+          ? current.promocoes.filter((item) => item.dia !== day)
+          : [...current.promocoes, { dia: day, descricao: "" }],
+      };
+    });
+  }
+
+  function updatePromotion(day, descricao) {
+    setForm((current) => ({
+      ...current,
+      promocoes: current.promocoes.map((item) =>
+        item.dia === day ? { ...item, descricao } : item,
       ),
     }));
   }
@@ -152,6 +176,10 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
         horarios: days
           .map((day) => form.horarios.find((item) => item.dia === day))
           .filter(Boolean),
+        promocoes: days
+          .map((day) => form.promocoes.find((item) => item.dia === day))
+          .filter(Boolean)
+          .map((item) => ({ ...item, descricao: item.descricao.trim() })),
         descricao: form.descricao.trim() || null,
         preco_medio: preco === null ? null : form.preco_medio,
         coordenada,
@@ -284,6 +312,50 @@ export function PizzariaDialog({ open, pizzaria, busy, onClose, onSave }) {
                   </Box>
                 );
               })}
+            </Box>
+
+            <Box className="coordinate-section">
+              <Stack direction="row" spacing={1} alignItems="center">
+                <LocalOfferOutlinedIcon color="primary" fontSize="small" />
+                <Typography className="coordinate-title">Promoções</Typography>
+                <Typography className="optional-label">POR DIA · OPCIONAL</Typography>
+              </Stack>
+              <Typography className="coordinate-hint">
+                Escolha os dias e descreva a promoção que ficará visível para todos.
+              </Typography>
+              <Stack className="day-selector" direction="row" flexWrap="wrap" gap={0.75}>
+                {days.map((day) => {
+                  const selected = form.promocoes.some((item) => item.dia === day);
+                  return (
+                    <Chip
+                      key={day}
+                      label={day}
+                      clickable
+                      color={selected ? "primary" : "default"}
+                      variant={selected ? "filled" : "outlined"}
+                      onClick={() => togglePromotionDay(day)}
+                      aria-pressed={selected}
+                    />
+                  );
+                })}
+              </Stack>
+              <Stack spacing={1.25} sx={{ mt: 1.5 }}>
+                {days.map((day) => {
+                  const promotion = form.promocoes.find((item) => item.dia === day);
+                  if (!promotion) return null;
+                  return (
+                    <TextField
+                      key={day}
+                      label={`Promoção de ${day}`}
+                      value={promotion.descricao}
+                      onChange={(event) => updatePromotion(day, event.target.value)}
+                      required
+                      fullWidth
+                      inputProps={{ maxLength: 300 }}
+                    />
+                  );
+                })}
+              </Stack>
             </Box>
 
             <Box className="coordinate-section">

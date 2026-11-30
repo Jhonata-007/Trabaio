@@ -101,6 +101,13 @@ A documentação interativa fica em <http://127.0.0.1:8000/docs>.
 | `GET` | `/auth/me/foto` | Visualizar foto de perfil |
 | `DELETE` | `/auth/me/foto` | Remover foto de perfil |
 | `POST` | `/auth/logout` | Sair |
+| `GET` | `/listas` | Listar listas próprias |
+| `POST` | `/listas` | Criar lista própria (privada por padrão) |
+| `PATCH` | `/listas/{id}` | Editar lista própria e sua visibilidade |
+| `DELETE` | `/listas/{id}` | Excluir lista própria |
+| `GET` | `/listas/publicas` | Listar listas compartilhadas no hall de novidades |
+| `GET` | `/listas/publicas/{id}` | Consultar uma lista pública |
+| `PUT` | `/listas/{id}/nota` | Avaliar uma lista pública de 1 a 5 estrelas |
 | `POST` | `/pizzarias` | Criar pizzaria |
 | `GET` | `/pizzarias` | Listar pizzarias |
 | `GET` | `/pizzarias/{id}` | Consultar pizzaria |
@@ -131,6 +138,9 @@ Exemplo de corpo para criar:
     { "dia": "Seg", "abre": "18:00", "fecha": "23:00" },
     { "dia": "Sáb", "abre": "17:00", "fecha": "00:00" }
   ],
+  "promocoes": [
+    { "dia": "Ter", "descricao": "Pizza grande com 20% de desconto" }
+  ],
   "descricao": "Pizzaria artesanal com forno a lenha.",
   "preco_medio": 55.5,
   "coordenada": { "latitude": -23.5505, "longitude": -46.6333 }
@@ -140,11 +150,21 @@ Exemplo de corpo para criar:
 Envie a foto de perfil no campo multipart `foto_perfil` e as imagens adicionais
 no campo `arquivos` para `/pizzarias/{id}/imagens`.
 `descricao`, `preco_medio` e `coordenada` são opcionais. Para uma nota privada,
-envie `"publico": false` ao criar um comentário. Inclua `"nota": 1` a `"nota": 5`
-para avaliar a pizzaria; esse campo é opcional. A média e a quantidade de notas
+envie `"publico": false` ao criar um comentário. Cada conta pode ter somente um
+comentário público por pizzaria, mas pode criar vários comentários privados.
+Inclua `"nota": 1` a `"nota": 5` para avaliar a pizzaria; esse campo é opcional
+e só pode ser usado em comentários públicos. A média e a quantidade de notas
 públicas não moderadas são retornadas como `media_nota` e `total_notas` nos dados
-da pizzaria. Notas em comentários privados não entram na média.
+da pizzaria.
+Administradores também podem definir promoções por dia no campo opcional
+`promocoes`, com uma entrada `{ "dia": "Ter", "descricao": "..." }` para cada
+dia; elas aparecem nos cartões e nos detalhes da pizzaria.
 
 Para enviar a foto do perfil da conta, use multipart no endpoint
 `/auth/me/foto`, com o arquivo no campo `arquivo`. São aceitos JPEG, PNG ou WebP
 de até 5 MB.
+
+Listas privadas não aparecem no hall de novidades. Cada pessoa pode avaliar uma
+lista pública com uma nota de 1 a 5; a nota pode ser atualizada e a própria lista
+não pode ser avaliada pelo seu autor. As respostas incluem `media_nota`,
+`total_notas` e `minha_nota`.

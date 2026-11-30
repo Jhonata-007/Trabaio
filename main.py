@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pwdlib import PasswordHash
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -66,6 +67,9 @@ class Pizzaria(Base):
     horarios_json: Mapped[list[dict[str, str]] | None] = mapped_column(
         "horarios", JSON, nullable=True
     )
+    promocoes_json: Mapped[list[dict[str, str]] | None] = mapped_column(
+        "promocoes", JSON, nullable=True
+    )
     preco_medio: Mapped[Decimal | None] = mapped_column(
         Numeric(10, 2), nullable=True
     )
@@ -86,6 +90,10 @@ class Pizzaria(Base):
     @property
     def horarios(self) -> list[dict[str, str]]:
         return self.horarios_json or []
+
+    @property
+    def promocoes(self) -> list[dict[str, str]]:
+        return self.promocoes_json or []
 
     @property
     def media_nota(self) -> float | None:
@@ -151,7 +159,12 @@ class ListaUsuario(Base):
     nome: Mapped[str] = mapped_column(String(60), nullable=False)
     descricao: Mapped[str | None] = mapped_column(String(500), nullable=True)
     favoritos: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    publica: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    conta: Mapped["Conta"] = relationship()
     itens: Mapped[list["ItemLista"]] = relationship(
+        back_populates="lista", cascade="all, delete-orphan"
+    )
+    avaliacoes: Mapped[list["AvaliacaoLista"]] = relationship(
         back_populates="lista", cascade="all, delete-orphan"
     )
 
@@ -167,6 +180,24 @@ class ItemLista(Base):
     )
     lista: Mapped[ListaUsuario] = relationship(back_populates="itens")
     pizzaria: Mapped[Pizzaria] = relationship()
+
+
+class AvaliacaoLista(Base):
+    __tablename__ = "avaliacoes_lista"
+    __table_args__ = (
+        UniqueConstraint("lista_id", "conta_id"),
+        CheckConstraint("nota >= 1 AND nota <= 5"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    lista_id: Mapped[int] = mapped_column(
+        ForeignKey("listas_usuario.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conta_id: Mapped[int] = mapped_column(
+        ForeignKey("contas.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    nota: Mapped[int] = mapped_column(Integer, nullable=False)
+    lista: Mapped[ListaUsuario] = relationship(back_populates="avaliacoes")
 
 
 class ImagemPizzaria(Base):
@@ -243,6 +274,20 @@ class HorarioDia(BaseModel):
         return self
 
 
+class PromocaoDia(BaseModel):
+    dia: str
+    descricao: str = Field(min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def validar_promocao(self):
+        if self.dia not in DIAS_SEMANA:
+            raise ValueError("Dia da semana inválido")
+        self.descricao = self.descricao.strip()
+        if not self.descricao:
+            raise ValueError("Descreva a promoção")
+        return self
+
+
 class ImagemResposta(BaseModel):
     id: int
     url: str
@@ -258,6 +303,7 @@ class PizzariaCampos(BaseModel):
     nome: str = Field(min_length=1, max_length=150)
     telefone: str = Field(min_length=1, max_length=30)
     horarios: list[HorarioDia] = Field(min_length=1, max_length=7)
+    promocoes: list[PromocaoDia] = Field(default_factory=list, max_length=7)
     descricao: str | None = Field(default=None, max_length=2000)
     preco_medio: Decimal | None = Field(
         default=None,
@@ -273,6 +319,9 @@ class PizzariaCampos(BaseModel):
         dias = [horario.dia for horario in self.horarios]
         if len(set(dias)) != len(dias):
             raise ValueError("Cada dia da semana pode aparecer apenas uma vez")
+        dias_promocao = [promocao.dia for promocao in self.promocoes]
+        if len(set(dias_promocao)) != len(dias_promocao):
+            raise ValueError("Cada dia pode ter apenas uma promoção")
         return self
 
 
@@ -286,6 +335,7 @@ class PizzariaAtualizacao(BaseModel):
     nome: str = Field(default=None, min_length=1, max_length=150)
     telefone: str = Field(default=None, min_length=1, max_length=30)
     horarios: list[HorarioDia] = Field(default=None, min_length=1, max_length=7)
+    promocoes: list[PromocaoDia] | None = Field(default=None, max_length=7)
     descricao: str | None = Field(default=None, max_length=2000)
     preco_medio: Decimal | None = Field(
         default=None,
@@ -302,6 +352,10 @@ class PizzariaAtualizacao(BaseModel):
             dias = [horario.dia for horario in self.horarios]
             if len(set(dias)) != len(dias):
                 raise ValueError("Cada dia da semana pode aparecer apenas uma vez")
+        if self.promocoes is not None:
+            dias_promocao = [promocao.dia for promocao in self.promocoes]
+            if len(set(dias_promocao)) != len(dias_promocao):
+                raise ValueError("Cada dia pode ter apenas uma promoção")
         return self
 
 
@@ -322,11 +376,23 @@ class ComentarioCriacao(BaseModel):
     publico: bool = True
     nota: int | None = Field(default=None, ge=1, le=5)
 
+    @model_validator(mode="after")
+    def validar_nota_publica(self):
+        if not self.publico and self.nota is not None:
+            raise ValueError("Comentários privados não podem ter nota")
+        return self
+
 
 class ComentarioAtualizacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=2000)
     publico: bool
     nota: int | None = Field(default=None, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def validar_nota_publica(self):
+        if not self.publico and self.nota is not None:
+            raise ValueError("Comentários privados não podem ter nota")
+        return self
 
 
 class ComentarioResposta(BaseModel):
@@ -344,6 +410,7 @@ class ComentarioResposta(BaseModel):
 class ListaCriacao(BaseModel):
     nome: str = Field(min_length=1, max_length=60)
     descricao: str | None = Field(default=None, max_length=500)
+    publica: bool = False
 
     @model_validator(mode="after")
     def validar_nome(self):
@@ -360,6 +427,7 @@ class ListaCriacao(BaseModel):
 class ListaAtualizacao(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=60)
     descricao: str | None = Field(default=None, max_length=500)
+    publica: bool = False
 
     @model_validator(mode="after")
     def validar_campos(self):
@@ -381,7 +449,16 @@ class ListaResposta(BaseModel):
     nome: str
     descricao: str | None
     favoritos: bool
+    publica: bool
+    autor: str
+    media_nota: float | None
+    total_notas: int
+    minha_nota: int | None = None
     pizzarias: list[PizzariaResposta]
+
+
+class AvaliacaoListaEntrada(BaseModel):
+    nota: int = Field(ge=1, le=5)
 
 
 def obter_sessao() -> Generator[Session, None, None]:
@@ -471,6 +548,19 @@ async def lifespan(_: FastAPI):
             connection.execute(
                 text("ALTER TABLE pizzarias ADD COLUMN preco_medio NUMERIC(10, 2)")
             )
+        if "promocoes" not in colunas:
+            connection.execute(text("ALTER TABLE pizzarias ADD COLUMN promocoes JSON"))
+        if inspect(engine).has_table("listas_usuario"):
+            colunas_listas = {
+                coluna["name"] for coluna in inspect(engine).get_columns("listas_usuario")
+            }
+            if "publica" not in colunas_listas:
+                connection.execute(
+                    text(
+                        "ALTER TABLE listas_usuario ADD COLUMN publica "
+                        "BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
         if inspect(engine).has_table("contas"):
             colunas_contas = {
                 coluna["name"] for coluna in inspect(engine).get_columns("contas")
@@ -507,6 +597,12 @@ async def lifespan(_: FastAPI):
                 connection.execute(
                     text("ALTER TABLE comentarios_pizzaria ADD COLUMN nota INTEGER")
                 )
+            connection.execute(
+                text(
+                    "UPDATE comentarios_pizzaria SET nota = NULL "
+                    "WHERE publico = FALSE AND nota IS NOT NULL"
+                )
+            )
             if "removido_em" not in colunas_comentarios:
                 connection.execute(
                     text("ALTER TABLE comentarios_pizzaria ADD COLUMN removido_em TIMESTAMP")
@@ -682,16 +778,31 @@ def buscar_lista_propria(lista_id: int, conta: Conta, session: Session) -> Lista
     return lista
 
 
-def resposta_lista(lista: ListaUsuario) -> ListaResposta:
+def resposta_lista(
+    lista: ListaUsuario, conta_id: int | None = None
+) -> ListaResposta:
     pizzarias = sorted(
         (item.pizzaria for item in lista.itens),
         key=lambda pizzaria: pizzaria.nome.casefold(),
     )
+    notas = [avaliacao.nota for avaliacao in lista.avaliacoes]
     return ListaResposta(
         id=lista.id,
         nome=lista.nome,
         descricao=lista.descricao,
         favoritos=lista.favoritos,
+        publica=lista.publica,
+        autor=lista.conta.nome,
+        media_nota=sum(notas) / len(notas) if notas else None,
+        total_notas=len(notas),
+        minha_nota=next(
+            (
+                avaliacao.nota
+                for avaliacao in lista.avaliacoes
+                if avaliacao.conta_id == conta_id
+            ),
+            None,
+        ),
         pizzarias=[PizzariaResposta.model_validate(pizzaria) for pizzaria in pizzarias],
     )
 
@@ -705,7 +816,33 @@ def listar_listas(session: SessaoBanco, conta: ContaAtual):
         .where(ListaUsuario.conta_id == conta.id)
         .order_by(ListaUsuario.favoritos.desc(), ListaUsuario.nome)
     ).all()
-    return [resposta_lista(lista) for lista in listas]
+    return [resposta_lista(lista, conta.id) for lista in listas]
+
+
+@app.get("/listas/publicas", response_model=list[ListaResposta])
+def listar_listas_publicas(session: SessaoBanco, conta: ContaOpcional):
+    listas = session.scalars(
+        select(ListaUsuario)
+        .where(ListaUsuario.publica.is_(True), ListaUsuario.favoritos.is_(False))
+        .order_by(ListaUsuario.id.desc())
+    ).all()
+    return [resposta_lista(lista, conta.id if conta else None) for lista in listas]
+
+
+@app.get("/listas/publicas/{lista_id}", response_model=ListaResposta)
+def obter_lista_publica(
+    lista_id: int, session: SessaoBanco, conta: ContaOpcional
+):
+    lista = session.scalar(
+        select(ListaUsuario).where(
+            ListaUsuario.id == lista_id,
+            ListaUsuario.publica.is_(True),
+            ListaUsuario.favoritos.is_(False),
+        )
+    )
+    if lista is None:
+        raise HTTPException(status_code=404, detail="Lista pública não encontrada")
+    return resposta_lista(lista, conta.id if conta else None)
 
 
 @app.post(
@@ -719,6 +856,7 @@ def criar_lista(dados: ListaCriacao, session: SessaoBanco, conta: ContaAtual):
         nome=dados.nome,
         descricao=dados.descricao,
         favoritos=False,
+        publica=dados.publica,
     )
     session.add(lista)
     try:
@@ -730,7 +868,45 @@ def criar_lista(dados: ListaCriacao, session: SessaoBanco, conta: ContaAtual):
             detail="Você já possui uma lista com esse nome",
         ) from None
     session.refresh(lista)
-    return resposta_lista(lista)
+    return resposta_lista(lista, conta.id)
+
+
+@app.put("/listas/{lista_id}/nota", response_model=ListaResposta)
+def avaliar_lista(
+    lista_id: int,
+    dados: AvaliacaoListaEntrada,
+    session: SessaoBanco,
+    conta: ContaAtual,
+):
+    lista = session.scalar(
+        select(ListaUsuario)
+        .where(
+            ListaUsuario.id == lista_id,
+            ListaUsuario.publica.is_(True),
+            ListaUsuario.favoritos.is_(False),
+        )
+        .with_for_update()
+    )
+    if lista is None:
+        raise HTTPException(status_code=404, detail="Lista pública não encontrada")
+    if lista.conta_id == conta.id:
+        raise HTTPException(status_code=403, detail="Não é possível avaliar sua própria lista")
+    avaliacao = session.scalar(
+        select(AvaliacaoLista).where(
+            AvaliacaoLista.lista_id == lista_id,
+            AvaliacaoLista.conta_id == conta.id,
+        )
+    )
+    if avaliacao is None:
+        avaliacao = AvaliacaoLista(
+            lista_id=lista_id, conta_id=conta.id, nota=dados.nota
+        )
+        session.add(avaliacao)
+    else:
+        avaliacao.nota = dados.nota
+    session.commit()
+    session.refresh(lista)
+    return resposta_lista(lista, conta.id)
 
 
 @app.patch("/listas/{lista_id}", response_model=ListaResposta)
@@ -757,7 +933,7 @@ def atualizar_lista(
             detail="Você já possui uma lista com esse nome",
         ) from None
     session.refresh(lista)
-    return resposta_lista(lista)
+    return resposta_lista(lista, conta.id)
 
 
 @app.delete("/listas/{lista_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -828,9 +1004,12 @@ async def say_hello(name: str):
 def criar_pizzaria(
     dados: PizzariaCriacao, session: SessaoBanco, _: Administrador
 ):
-    campos = dados.model_dump(exclude={"coordenada", "horarios"})
+    campos = dados.model_dump(exclude={"coordenada", "horarios", "promocoes"})
     campos["horarios_json"] = [
         horario.model_dump() for horario in dados.horarios
+    ]
+    campos["promocoes_json"] = [
+        promocao.model_dump() for promocao in dados.promocoes
     ]
     campos["horario_funcionamento"] = resumir_horarios(dados.horarios)
     if dados.coordenada is not None:
@@ -868,6 +1047,17 @@ def buscar_pizzaria(pizzaria_id: int, session: Session) -> Pizzaria:
     return pizzaria
 
 
+def bloquear_pizzaria(pizzaria_id: int, session: Session) -> Pizzaria:
+    pizzaria = session.scalar(
+        select(Pizzaria)
+        .where(Pizzaria.id == pizzaria_id)
+        .with_for_update()
+    )
+    if pizzaria is None:
+        raise HTTPException(status_code=404, detail="Pizzaria não encontrada")
+    return pizzaria
+
+
 @app.get("/pizzarias/{pizzaria_id}", response_model=PizzariaResposta)
 def obter_pizzaria(pizzaria_id: int, session: SessaoBanco, _: ContaOpcional):
     return buscar_pizzaria(pizzaria_id, session)
@@ -881,9 +1071,12 @@ def substituir_pizzaria(
     _: Administrador,
 ):
     pizzaria = buscar_pizzaria(pizzaria_id, session)
-    campos = dados.model_dump(exclude={"coordenada", "horarios"})
+    campos = dados.model_dump(exclude={"coordenada", "horarios", "promocoes"})
     campos["horarios_json"] = [
         horario.model_dump() for horario in dados.horarios
+    ]
+    campos["promocoes_json"] = [
+        promocao.model_dump() for promocao in dados.promocoes
     ]
     campos["horario_funcionamento"] = resumir_horarios(dados.horarios)
     if dados.coordenada is not None:
@@ -910,11 +1103,14 @@ def atualizar_pizzaria(
     campos = dados.model_dump(exclude_unset=True)
     coordenada = campos.pop("coordenada", None)
     horarios = campos.pop("horarios", None)
+    promocoes = campos.pop("promocoes", None)
     for campo, valor in campos.items():
         setattr(pizzaria, campo, valor)
     if "horarios" in dados.model_fields_set:
         pizzaria.horarios_json = [horario.model_dump() for horario in horarios]
         pizzaria.horario_funcionamento = resumir_horarios(horarios)
+    if "promocoes" in dados.model_fields_set:
+        pizzaria.promocoes_json = promocoes or []
     if "coordenada" in dados.model_fields_set:
         pizzaria.latitude = coordenada.latitude if coordenada is not None else None
         pizzaria.longitude = coordenada.longitude if coordenada is not None else None
@@ -1109,7 +1305,18 @@ def criar_comentario(
     session: SessaoBanco,
     conta: ContaAtual,
 ):
-    buscar_pizzaria(pizzaria_id, session)
+    bloquear_pizzaria(pizzaria_id, session)
+    if dados.publico and session.scalar(
+        select(ComentarioPizzaria.id).where(
+            ComentarioPizzaria.pizzaria_id == pizzaria_id,
+            ComentarioPizzaria.conta_id == conta.id,
+            ComentarioPizzaria.publico.is_(True),
+        )
+    ) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Você já possui um comentário público para esta pizzaria",
+        )
     comentario = ComentarioPizzaria(
         pizzaria_id=pizzaria_id,
         conta_id=conta.id,
@@ -1158,9 +1365,22 @@ def atualizar_comentario(
     comentario = buscar_comentario_proprio(comentario_id, conta, session)
     if comentario.pizzaria_id != pizzaria_id:
         raise HTTPException(status_code=404, detail="Comentário não encontrado")
+    bloquear_pizzaria(pizzaria_id, session)
     if comentario.removido_em is not None:
         raise HTTPException(
             status_code=409, detail="Um comentário moderado não pode ser editado"
+        )
+    if dados.publico and session.scalar(
+        select(ComentarioPizzaria.id).where(
+            ComentarioPizzaria.pizzaria_id == pizzaria_id,
+            ComentarioPizzaria.conta_id == conta.id,
+            ComentarioPizzaria.publico.is_(True),
+            ComentarioPizzaria.id != comentario_id,
+        )
+    ) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Você já possui outro comentário público para esta pizzaria",
         )
     comentario.conteudo = dados.conteudo.strip()
     comentario.publico = dados.publico
