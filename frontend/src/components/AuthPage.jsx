@@ -200,10 +200,9 @@ export function AuthPage({ onAuthenticated, onGuest, authError, onRetry }) {
               {creating ? "Fazer login" : "Criar conta"}
             </Link>
           </Typography>
-          {!creating && (             /* DELETAR ISSO */
+          {!creating && (
             <Typography className="admin-login-hint">
-              Primeiro acesso local: <strong>adm</strong> / <strong>adm123</strong>.
-              ESSA É A SENHA E O LOGIN DO ADM PARA TESTE, FAVOR DELETAR DEPOIS EM FRONTEND.COMPONENTS.AUTHPAGE.
+
             </Typography>
           )}
         </Paper>

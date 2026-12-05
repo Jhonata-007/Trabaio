@@ -1,21 +1,33 @@
-# API de pizzarias
+# Guia de Pizzarias
 
-API CRUD feita com FastAPI e PostgreSQL. Cada pizzaria possui bairro, rua, nome,
-telefone e horário de funcionamento obrigatórios. A coordenada (latitude e
-longitude) é opcional.
+Aplicação web para descobrir e gerenciar pizzarias, com listas, comentários,
+avaliações e uma área administrativa. 
+
+## Stack e arquitetura
+
+| Camada | Tecnologia |
+|---|---|
+| Interface | React  | 
+| Componentes visuais | Material UI |
+| Servidor de desenvolvimento e build | Vite  | 
+| API | Python , FastAPI e Uvicorn | 
+| ORM | SQLAlchemy 2 |
+| Banco de dados | PostgreSQL 17 | 
+| Driver PostgreSQL | Psycopg 3 | 
+| Ambiente local | Docker Compose | 
+
 
 ## Executar com Docker Compose (recomendado)
 
-Instale o Docker Desktop, copie o arquivo de exemplo e inicie os serviços:
+Instale o Docker Desktop, copie o arquivo de exemplo.
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Copie o valor gerado para `SESSION_SECRET` no `.env`. ou seja, pegue o valor gerado e substitua no env, tem um env de exemplo como deve ser
-com a senha do adm tambem lá, entao clone o env e retire o .example e deve funcionar
-`ADMIN_USERNAME` e `ADMIN_PASSWORD` 
+Defina o valor gerado em `SESSION_SECRET` no `.env` 
+Ou seja, pegue o valor gerado e altere no env exemplo para iniciar
 
 ```powershell
 docker compose up --build
@@ -32,9 +44,6 @@ os containers são reiniciados.
 Para parar os serviços, use `Ctrl+C` e depois `docker compose down`. Para apagar
 também os dados persistidos do banco, use `docker compose down --volumes`.
 
-As configurações do banco podem ser alteradas no `.env` (`POSTGRES_DB`,
-`POSTGRES_USER` e `POSTGRES_PASSWORD`). Os valores padrão são adequados apenas
-para desenvolvimento e teste local.
 
 ## Conta
 
@@ -43,9 +52,11 @@ O nome e usuário aceita de 3 a 32 letras sem acento ou números, sem espaços
 ou símbolos. A comparação diferencia maiúsculas de minúsculas. As senhas têm
 de 6 a 128 caracteres e são armazenadas com hash Argon2.
 
-A conta adm é a unica que pode adicionar as pizzarias e deletar elas, então por favor não troque a senha ou o nome dela sem
-avisar no grupo antes e enviar para git
-## Executar localmente sem Docker (isso eu pedi ajuda da ia para fazer)
+A conta administrativa definida por `ADMIN_USERNAME` e `ADMIN_PASSWORD` pode
+gerenciar as pizzarias e acessar os logs. 
+para questão de teste, o nome da conta é adm e a senha é adm123
+
+## Executar localmente sem Docker
 
 Para executar apenas a interface localmente, primeiro inicie a API seguindo os
 passos abaixo. Em outro terminal:
@@ -153,29 +164,3 @@ Exemplo de corpo para criar:
   "coordenada": { "latitude": -23.5505, "longitude": -46.6333 }
 }
 ```
-
-Envie a foto de perfil no campo multipart `foto_perfil` e as imagens adicionais
-no campo `arquivos` para `/pizzarias/{id}/imagens`.
-`descricao`, `preco_medio` e `coordenada` são opcionais. Para uma nota privada,
-envie `"publico": false` ao criar um comentário. Cada conta pode ter somente um
-comentário público por pizzaria, mas pode criar vários comentários privados.
-Inclua `"nota": 1` a `"nota": 5` para avaliar a pizzaria; esse campo é opcional
-e só pode ser usado em comentários públicos. A média e a quantidade de notas
-públicas não moderadas são retornadas como `media_nota` e `total_notas` nos dados
-da pizzaria.
-Administradores também podem definir promoções por dia no campo opcional
-`promocoes`, com uma entrada `{ "dia": "Ter", "descricao": "..." }` para cada
-dia; elas aparecem nos cartões e nos detalhes da pizzaria.
-O administrador também pode informar `desconto_percentual` (de 0,01% a 100%)
-junto com `preco_medio`. A API calcula `preco_promocional` arredondado para
-centavos; a interface destaca o novo preço com uma estrela vermelha e mostra o
-preço original tachado.
-
-Para enviar a foto do perfil da conta, use multipart no endpoint
-`/auth/me/foto`, com o arquivo no campo `arquivo`. São aceitos JPEG, PNG ou WebP
-de até 5 MB.
-
-Listas privadas não aparecem no hall de novidades. Cada pessoa pode avaliar uma
-lista pública com uma nota de 1 a 5; a nota pode ser atualizada e a própria lista
-não pode ser avaliada pelo seu autor. As respostas incluem `media_nota`,
-`total_notas` e `minha_nota`.
